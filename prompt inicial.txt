@@ -1,0 +1,79 @@
+
+Você é um desenvolvedor Android sênior especialista em Kotlin e Jetpack Compose.
+Crie a primeira entrega parcial (Módulo Marítimo / Lineup de Navios) do aplicativo "Gêmeo Digital do Porto de Santos (APS)", seguindo estritamente a arquitetura MVVM, Jetpack Compose com Material Design 3 e dados mockados em memória no front-end.
+
+---
+### 1. REQUISITOS TÉCNICOS & ARQUITETURA
+- Linguagem: Kotlin (minSdk 28, targetSdk 34).
+- UI: 100% Jetpack Compose (Material 3), Scaffold, ModalNavigationDrawer, LazyColumn, LazyRow, FilterChip, AlertDialog e Canvas customizado com detecção de gestos (pointerInput: detectTapGestures e detectDragGestures).
+- Arquitetura: MVVM com State Hoisting. O MainViewModel gerencia o estado por meio de SnapshotStateList / mutableStateOf. As funções @Composable são puramente declarativas.
+- Camada de Dados: Implemente um repositório mock local (SantosPortDefaultData.kt) com dados realistas do Porto de Santos para operar em modo 100% offline nesta primeira entrega.
+
+---
+### 2. ESTRUTURA DE PACOTES E ARQUIVOS SUGERIDA
+com.portodesantos.lineup/
+├── data/
+│   ├── model/
+│   │   ├── Berth.kt (id, name, sectorName, maxDraft, category: CargoCategory, schedules: SnapshotStateList<ShipSchedule>)
+│   │   ├── ShipSchedule.kt (id, shipName, imoCode, cargoProduct, tonnage, startDay, endDay, status: MooringStatus)
+│   │   ├── RegisteredVessel.kt (imoCode, shipName, vesselClass, maxDraft, defaultProduct, defaultTonnage)
+│   │   ├── PortCargoCatalogItem.kt (productCode, productName, operationType, dailyRateTon, category: CargoCategory)
+│   │   ├── TideTable.kt (id, monthKey, isActive, dailyHeights: List<TideDayStatus>)
+│   │   └── Enums.kt (CargoCategory, MooringStatus [OPERANDO, CONFIRMADO, PROGRAMADO])
+│   └── local/
+│       └── SantosPortDefaultData.kt (Carga mockada: 60 berços, 15 tipos de carga, navios cadastrados, tábuas de maré e atracações iniciais)
+├── ui/
+│   ├── navigation/
+│   │   ├── Screen.kt (sealed class: Lineup, Berths, Cargos, Ships, Tides, Arrivals, Settings)
+│   │   └── AppDrawer.kt (ModalNavigationDrawer com status "Modo Local / Mock", itens do grupo PORTOS e atalho de configurações)
+│   ├── viewmodel/
+│   │   └── MainViewModel.kt (Estado reativo: berths, activeTide, vesselCatalog, cargoCatalog, paginação de berços, filtros por categoria, busca textual, métodos para addOrUpdateShip, moveOrResizeShip, deleteShip, etc.)
+│   ├── screens/
+│   │   ├── LineupScreen.kt (Tela principal do Lineup com KPIs, filtros, paginação de 5 em 5 e Canvas da Timeline)
+│   │   ├── ShipMooringDialog.kt (Modal de cadastro, edição e exclusão de atracação)
+│   │   ├── PortBerthsScreen.kt (Listagem e busca dos 60 berços em LazyColumn)
+│   │   ├── PortCargosScreen.kt (Catálogo de cargas e pranchas diárias)
+│   │   ├── PortShipsScreen.kt (Catálogo de navios e IMOs)
+│   │   ├── PortTidesScreen.kt (Tábua de marés e visualização dos 30 dias com maré alta/baixa)
+│   │   └── PortArrivalsScreen.kt (Lista plana consolidada das atracações com busca)
+│   └── theme/ (Color.kt, Theme.kt, Type.kt)
+└── MainActivity.kt
+
+---
+### 3. REGRAS DE NEGÓCIO MANDATÓRIAS
+1. RN001 (Anti-Sobreposição de Berço): Dois navios não podem ocupar o mesmo berço no mesmo intervalo de dias: (fimA <= inicioB) || (fimB <= inicioA). Implemente a extensão Berth.hasOverlap(startDay, endDay, shipIdIgnore) para validação.
+2. RN002 (Bloqueio em Maré Baixa): Dias com maré baixa crítica na tábua ativa ficam visualmente sombreados na timeline do Canvas e é estritamente proibido iniciar, estender ou arrastar um navio sobre esses dias.
+3. RN004 & RN005 (Status e Cores):
+   - OPERANDO: faixa do casco Vermelho (#E74C3C)
+   - PROGRAMADO: faixa do casco Laranja (#E67E22)
+   - CONFIRMADO: faixa do casco Verde (#2ECC71)
+4. Sincronização Reativa (RN008): Qualquer operação de arrastar navio, redimensionar bordas ou editar via diálogo atualiza a lista no MainViewModel e reflete instantaneamente no Canvas, nos KPIs e na lista geral de atracações.
+
+---
+### 4. DETALHES DE IMPLEMENTAÇÃO DA LINEUPSCREEN & CANVAS
+- Topo da Tela:
+  - KPIs em Cards: "Berços no Filtro (X/60)", "Navios no Filtro (N)", "Volume Total (t)".
+  - Seletor Dropdown de Tábua de Marés (Novembro/2026, Junho/2026, Setembro/2026).
+  - OutlinedTextField para busca textual (nome do berço, navio ou carga).
+  - LazyRow com FilterChips horizontais para filtrar por CargoCategory.
+  - Botão "+ Atracar Navio".
+- Paginação dos Berços:
+  - Exiba 5 berços por página (Páginas 1 a 12), com botões Anterior/Próximo e seletor numérico para manter alta performance (60 FPS).
+- Cada Linha de Berço (Card + Canvas):
+  - Cabeçalho do Card: Nome do berço (ex.: "Berço 01 - Berço 12A"), Setor, Calado (ex.: "14.2m") e Badge colorido da categoria.
+  - Canvas Horizontal com rolagem:
+    - Escala de 30 dias (Dias 01 a 30).
+    - Desenhe colunas verticais para cada dia com rótulos ("01", "02", ...).
+    - Sombreie dias de maré baixa em cinza/vermelho translúcido.
+    - Desenhe uma curva suave em azul representando a oscilação da maré ao fundo.
+    - Renderize os navios ocupando a largura proporcional aos dias (startDay até endDay): desenhe o casco estilizado, casaria, mastro e faixa de cor do status. Exiba o nome do navio, intervalo (ex.: "Dia 2–10") e cargas de descarga/embarque.
+  - Interações no Canvas:
+    - detectTapGestures: toque sobre o navio abre o ShipMooringDialog preenchido para edição/exclusão.
+    - detectDragGestures: 
+      a) Arraste pelo centro move o navio no tempo (deslocando startDay e endDay).
+      b) Arraste pelas extremidades esquerda/direita redimensiona a duração da atracação.
+      c) Valide em tempo real: se colidir com outro navio ou com dia de maré baixa, cancele o movimento e exiba um Toast/Snackbar informando o motivo.
+
+Gere todo o código Kotlin limpo, modular, documentado e pronto para compilar no Android Studio.
+```
+
