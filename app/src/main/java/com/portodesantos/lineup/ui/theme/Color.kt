@@ -1,16 +1,23 @@
 package com.portodesantos.lineup.ui.theme
 
 import androidx.compose.ui.graphics.Color
-import com.portodesantos.lineup.data.model.CargoCategory
 
-val PortNavy = Color(0xFF102D43)
-val PortTeal = Color(0xFF006B70)
-val PortBackground = Color(0xFFF2F6F8)
+val NavyPrimary = Color(0xFF0A2E52)
+val NavyOnPrimary = Color(0xFFFFFFFF)
+val NavyPrimaryContainer = Color(0xFFD3E4FF)
+val NavyOnPrimaryContainer = Color(0xFF001C38)
 
-fun CargoCategory.color(): Color = when (this) {
-    CargoCategory.CONTEINERES -> Color(0xFF27679A)
-    CargoCategory.GRANEL_SOLIDO -> Color(0xFF806018)
-    CargoCategory.GRANEL_LIQUIDO -> Color(0xFF7953A5)
-    CargoCategory.CARGA_GERAL -> Color(0xFF14766A)
-    CargoCategory.VEICULOS -> Color(0xFF9B4833)
-}
+val TealSecondary = Color(0xFF00677F)
+val TealOnSecondary = Color(0xFFFFFFFF)
+val TealSecondaryContainer = Color(0xFFB6EAFF)
+val TealOnSecondaryContainer = Color(0xFF001F28)
+
+val AmberTertiary = Color(0xFF8B5000)
+val AmberTertiaryContainer = Color(0xFFFFDCBE)
+
+val SurfaceLight = Color(0xFFF6F8FB)
+val SurfaceCard = Color(0xFFFFFFFF)
+val OutlineLight = Color(0xFFCBD5E1)
+
+val TideWaveBlue = Color(0xFF1E88E5)
+val CriticalTideRed = Color(0xFFE53935)

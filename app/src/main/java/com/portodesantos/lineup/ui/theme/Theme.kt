@@ -3,14 +3,30 @@ package com.portodesantos.lineup.ui.theme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.Color
 
-private val PortColors = lightColorScheme(
-    primary = PortTeal, secondary = PortNavy, background = PortBackground,
-    surface = Color.White, surfaceContainer = Color(0xFFE8F0F4),
+private val LightColors = lightColorScheme(
+    primary = NavyPrimary,
+    onPrimary = NavyOnPrimary,
+    primaryContainer = NavyPrimaryContainer,
+    onPrimaryContainer = NavyOnPrimaryContainer,
+    secondary = TealSecondary,
+    onSecondary = TealOnSecondary,
+    secondaryContainer = TealSecondaryContainer,
+    onSecondaryContainer = TealOnSecondaryContainer,
+    tertiary = AmberTertiary,
+    tertiaryContainer = AmberTertiaryContainer,
+    background = SurfaceLight,
+    surface = SurfaceCard,
+    outline = OutlineLight
 )
 
 @Composable
-fun SantosPortTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = PortColors, typography = PortTypography, content = content)
+fun PortoDeSantosTheme(
+    content: @Composable () -> Unit
+) {
+    MaterialTheme(
+        colorScheme = LightColors,
+        typography = AppTypography,
+        content = content
+    )
 }

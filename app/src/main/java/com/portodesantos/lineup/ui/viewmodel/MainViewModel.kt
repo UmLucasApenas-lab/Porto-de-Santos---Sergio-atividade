@@ -1,102 +1,501 @@
 package com.portodesantos.lineup.ui.viewmodel
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshots.Snapshot
-import androidx.compose.runtime.toMutableStateList
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import com.portodesantos.lineup.data.local.SantosPortDefaultData
-import com.portodesantos.lineup.data.model.*
-import com.portodesantos.lineup.ui.navigation.Screen
-import java.util.UUID
+import com.portodesantos.lineup.data.model.Berth
+import com.portodesantos.lineup.data.model.CargoCategory
+import com.portodesantos.lineup.data.model.PortCargoCatalogItem
+import com.portodesantos.lineup.data.model.RegisteredVessel
+import com.portodesantos.lineup.data.model.ShipSchedule
+import com.portodesantos.lineup.data.model.TideTable
+import com.portodesantos.lineup.data.model.hasOverlap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
 
-data class MooringEditor(val berthId: String, val schedule: ShipSchedule?)
-data class Arrival(val berth: Berth, val ship: ShipSchedule)
+/**
+ * Representa um item consolidado de atracação para a tela de lista plana.
+ */
+data class ArrivalEntry(
+    val berth: Berth,
+    val schedule: ShipSchedule
+)
 
+/**
+ * Estado da conexão REST para exibição no AppDrawer (RF001) e SettingsScreen (RF002).
+ */
+enum class ApiConnectionStatus(val label: String) {
+    MOCK_LOCAL("Modo Local / Mock"),
+    TESTING("Testando Conexão..."),
+    CONNECTED("API REST Conectada"),
+    ERROR("API Offline / Erro")
+}
+
+/**
+ * ViewModel principal (MVVM) do Módulo Marítimo / Lineup de Navios.
+ * Centraliza todo o estado reativo via SnapshotStateList e mutableStateOf (RN008).
+ */
 class MainViewModel : ViewModel() {
-    val berths = SantosPortDefaultData.berths().toMutableStateList()
-    val vesselCatalog = SantosPortDefaultData.vessels
-    val cargoCatalog = SantosPortDefaultData.cargos
-    val tideTables = SantosPortDefaultData.tides().toMutableStateList()
-    val activeTide: TideTable get() = tideTables.first { it.isActive }
-    var screen by mutableStateOf<Screen>(Screen.Lineup)
-        private set
-    var search by mutableStateOf("")
-        private set
-    var category by mutableStateOf<CargoCategory?>(null)
-        private set
-    var page by mutableStateOf(0)
-        private set
-    var editor by mutableStateOf<MooringEditor?>(null)
-        private set
 
-    val filteredBerths: List<Berth> get() = berths.filter { berth ->
-        (category == null || berth.category == category) &&
-            (search.isBlank() || berth.name.contains(search, true) || berth.sectorName.contains(search, true) ||
-                berth.schedules.any { it.shipName.contains(search, true) || it.cargoProduct.contains(search, true) })
+    companion object {
+        const val PAGE_SIZE = 5
+        const val TIMELINE_DAYS = 30
+        const val DEFAULT_API_URL = "http://10.0.2.2:8080/api/v1"
     }
-    val pageCount: Int get() = ((filteredBerths.size + 4) / 5).coerceAtLeast(1)
-    val currentBerths: List<Berth> get() = filteredBerths.drop(page * 5).take(5)
-    val filteredSchedules: List<ShipSchedule> get() = filteredBerths.flatMap { it.schedules }
-    val totalTonnage: Double get() = filteredSchedules.sumOf { it.tonnage }
-    val arrivals: List<Arrival> get() = berths.flatMap { b -> b.schedules.map { Arrival(b, it) } }
-        .sortedWith(compareBy({ it.ship.startDay }, { it.berth.id }))
 
-    fun navigate(destination: Screen) { screen = destination }
-    fun updateSearch(value: String) { search = value; page = 0 }
-    fun updateCategory(value: CargoCategory?) { category = value; page = 0 }
-    fun goToPage(value: Int) { page = value.coerceIn(0, pageCount - 1) }
-    fun openEditor(berthId: String = currentBerths.firstOrNull()?.id ?: berths.first().id, ship: ShipSchedule? = null) {
-        editor = MooringEditor(berthId, ship)
+    val berths = mutableStateListOf<Berth>().apply {
+        addAll(SantosPortDefaultData.getInitialBerths())
     }
-    fun closeEditor() { editor = null }
 
-    /** A troca é atômica e recusada se invalidar uma atracação existente. */
-    fun selectTide(id: String): String? {
-        val candidate = tideTables.firstOrNull { it.id == id } ?: return "Tábua não encontrada."
-        if (berths.any { b -> b.schedules.any { candidate.blocks(it.startDay, it.endDay) } }) {
-            return "RN002: esta tábua conflita com atracações existentes. Ajuste os intervalos antes de ativá-la."
+    val tideTables = mutableStateListOf<TideTable>().apply {
+        addAll(SantosPortDefaultData.getTideTables())
+    }
+
+    val vesselCatalog = mutableStateListOf<RegisteredVessel>().apply {
+        addAll(SantosPortDefaultData.getVesselCatalog())
+    }
+
+    val cargoCatalog = mutableStateListOf<PortCargoCatalogItem>().apply {
+        addAll(SantosPortDefaultData.getCargoCatalog())
+    }
+
+    var searchQuery by mutableStateOf("")
+        private set
+
+    var selectedCategory by mutableStateOf<CargoCategory?>(null)
+        private set
+
+    var currentPage by mutableIntStateOf(1)
+        private set
+
+    var feedbackMessage by mutableStateOf<String?>(null)
+        private set
+
+    // RF001 & RF002: Estado da API REST
+    var apiBaseUrl by mutableStateOf(DEFAULT_API_URL)
+        private set
+
+    var useRemoteApi by mutableStateOf(false)
+        private set
+
+    var apiStatus by mutableStateOf(ApiConnectionStatus.MOCK_LOCAL)
+        private set
+
+    var apiLastLatencyMs by mutableStateOf<Long?>(null)
+        private set
+
+    var apiLastTestDetail by mutableStateOf("Operando em modo offline com repositório local mockado.")
+        private set
+
+    /**
+     * Tábua de marés atualmente ativa na timeline.
+     */
+    val activeTide: TideTable
+        get() = tideTables.firstOrNull { it.isActive } ?: tideTables.first()
+
+    /**
+     * Lista de berços filtrada por categoria e busca textual (berço, setor, navio ou carga).
+     */
+    val filteredBerths: List<Berth>
+        get() {
+            val query = searchQuery.trim().lowercase()
+            return berths.filter { berth ->
+                val matchesCategory = selectedCategory == null || berth.category == selectedCategory
+                val matchesQuery = if (query.isEmpty()) {
+                    true
+                } else {
+                    berth.name.lowercase().contains(query) ||
+                        berth.sectorName.lowercase().contains(query) ||
+                        berth.schedules.any { ship ->
+                            ship.shipName.lowercase().contains(query) ||
+                                ship.cargoProduct.lowercase().contains(query) ||
+                                ship.imoCode.lowercase().contains(query)
+                        }
+                }
+                matchesCategory && matchesQuery
+            }
         }
-        Snapshot.withMutableSnapshot {
-            tideTables.indices.forEach { index -> tideTables[index] = tideTables[index].copy(isActive = tideTables[index].id == id) }
+
+    val totalPages: Int
+        get() = ((filteredBerths.size + PAGE_SIZE - 1) / PAGE_SIZE).coerceAtLeast(1)
+
+    val pagedBerths: List<Berth>
+        get() {
+            val safePage = currentPage.coerceIn(1, totalPages)
+            val fromIndex = (safePage - 1) * PAGE_SIZE
+            val toIndex = (fromIndex + PAGE_SIZE).coerceAtMost(filteredBerths.size)
+            return if (fromIndex < filteredBerths.size) {
+                filteredBerths.subList(fromIndex, toIndex)
+            } else {
+                emptyList()
+            }
         }
+
+    // KPIs reativos (RN008)
+    val filteredBerthsCount: Int
+        get() = filteredBerths.size
+
+    val totalBerthsCount: Int
+        get() = berths.size
+
+    val filteredShipsCount: Int
+        get() = filteredBerths.sumOf { it.schedules.size }
+
+    val filteredTotalTonnage: Double
+        get() = filteredBerths.sumOf { berth ->
+            berth.schedules.sumOf { it.tonnage }
+        }
+
+    /**
+     * Lista consolidada de todas as atracações ordenadas por dia de início e nome do berço.
+     */
+    val allArrivals: List<ArrivalEntry>
+        get() = berths.flatMap { berth ->
+            berth.schedules.map { schedule -> ArrivalEntry(berth, schedule) }
+        }.sortedWith(compareBy({ it.schedule.startDay }, { it.berth.name }))
+
+    fun updateSearchQuery(query: String) {
+        searchQuery = query
+        currentPage = 1
+    }
+
+    fun selectCategory(category: CargoCategory?) {
+        selectedCategory = if (selectedCategory == category) null else category
+        currentPage = 1
+    }
+
+    fun goToPage(page: Int) {
+        currentPage = page.coerceIn(1, totalPages)
+    }
+
+    fun nextPage() {
+        if (currentPage < totalPages) currentPage++
+    }
+
+    fun previousPage() {
+        if (currentPage > 1) currentPage--
+    }
+
+    fun selectTideTable(tideId: String) {
+        for (i in tideTables.indices) {
+            val current = tideTables[i]
+            tideTables[i] = current.copy(isActive = current.id == tideId)
+        }
+        feedbackMessage = "Tábua de marés alterada para ${activeTide.monthKey}"
+    }
+
+    fun consumeFeedbackMessage() {
+        feedbackMessage = null
+    }
+
+    fun showMessage(message: String) {
+        feedbackMessage = message
+    }
+
+    // =========================================================================
+    // RF001 & RF002: Configuração Dinâmica de Endereço REST e Teste de Conexão
+    // =========================================================================
+
+    fun updateApiBaseUrl(url: String) {
+        apiBaseUrl = url
+    }
+
+    fun resetDefaultApiUrl() {
+        apiBaseUrl = DEFAULT_API_URL
+        feedbackMessage = "Endereço REST restaurado para o padrão."
+    }
+
+    fun toggleRemoteApi(enabled: Boolean) {
+        useRemoteApi = enabled
+        if (!enabled) {
+            apiStatus = ApiConnectionStatus.MOCK_LOCAL
+            apiLastLatencyMs = null
+            apiLastTestDetail = "Operando em modo offline com repositório local mockado."
+            feedbackMessage = "Modo Local / Mock ativado."
+        } else {
+            testApiConnection()
+        }
+    }
+
+    fun testApiConnection() {
+        val rawUrl = apiBaseUrl.trim().trimEnd('/')
+        if (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) {
+            apiStatus = ApiConnectionStatus.ERROR
+            apiLastLatencyMs = null
+            apiLastTestDetail = "URL inválida: utilize prefixo http:// ou https://"
+            feedbackMessage = apiLastTestDetail
+            return
+        }
+
+        apiStatus = ApiConnectionStatus.TESTING
+        apiLastTestDetail = "Verificando disponibilidade de $rawUrl..."
+
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                val startTime = System.currentTimeMillis()
+                try {
+                    val endpoint = "$rawUrl/health"
+                    val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = 2500
+                        readTimeout = 2500
+                    }
+                    val code = connection.responseCode
+                    connection.disconnect()
+                    val latency = System.currentTimeMillis() - startTime
+                    if (code in 200..399) {
+                        Triple(ApiConnectionStatus.CONNECTED, latency, "HTTP $code OK em ${latency}ms ($endpoint)")
+                    } else {
+                        Triple(ApiConnectionStatus.ERROR, latency, "Servidor respondeu HTTP $code em ${latency}ms")
+                    }
+                } catch (e: Exception) {
+                    val latency = System.currentTimeMillis() - startTime
+                    Triple(
+                        ApiConnectionStatus.ERROR,
+                        null,
+                        "Falha de conexão (${e.javaClass.simpleName}): ${e.message ?: "Host inacessível"}"
+                    )
+                }
+            }
+
+            apiStatus = result.first
+            apiLastLatencyMs = result.second
+            apiLastTestDetail = result.third
+            if (result.first == ApiConnectionStatus.CONNECTED) {
+                useRemoteApi = true
+            }
+            feedbackMessage = result.third
+        }
+    }
+
+    // =========================================================================
+    // RN001 & RN002: Validação e Operações de Lineup (RF003 / RF004 / RF009)
+    // =========================================================================
+
+    fun getCriticalLowTideDaysInRange(startDay: Int, endDay: Int): List<Int> {
+        val occupiedDays = if (endDay > startDay) startDay until endDay else startDay..startDay
+        return activeTide.dailyHeights
+            .filter { it.isCriticalLowTide && it.day in occupiedDays }
+            .map { it.day }
+    }
+
+    fun validateSchedule(
+        berth: Berth,
+        startDay: Int,
+        endDay: Int,
+        ignoreShipId: String? = null
+    ): String? {
+        if (startDay < 1 || endDay > TIMELINE_DAYS + 1 || startDay >= endDay) {
+            return "Intervalo inválido: o dia inicial deve ser menor que o dia final dentro da janela de 30 dias."
+        }
+
+        val blockedDays = getCriticalLowTideDaysInRange(startDay, endDay)
+        if (blockedDays.isNotEmpty()) {
+            val daysLabel = blockedDays.joinToString(", ") { it.toString().padStart(2, '0') }
+            return "Bloqueio (RN002): Maré baixa crítica no(s) dia(s) $daysLabel (${activeTide.monthKey})."
+        }
+
+        if (berth.hasOverlap(startDay, endDay, shipIdIgnore = ignoreShipId)) {
+            return "Conflito (RN001): ${berth.name} já possui navio programado neste intervalo."
+        }
+
         return null
     }
 
-    fun addOrUpdateShip(berthId: String, schedule: ShipSchedule): String? {
-        val target = berths.firstOrNull { it.id == berthId } ?: return "Berço não encontrado."
-        val ship = if (schedule.id.isBlank()) schedule.copy(id = UUID.randomUUID().toString()) else schedule
-        MooringRules.validate(target, ship, activeTide, vesselCatalog.firstOrNull { it.imoCode == ship.imoCode })?.let { return it }
-        val cargo = cargoCatalog.firstOrNull { it.productName == ship.cargoProduct } ?: return "Selecione uma carga do catálogo."
-        if (cargo.category != target.category) return "A categoria da carga é incompatível com o berço."
-        Snapshot.withMutableSnapshot {
-            berths.forEach { b -> b.schedules.removeAll { it.id == ship.id } }
-            target.schedules.add(ship)
+    fun addOrUpdateShip(
+        targetBerthId: String,
+        schedule: ShipSchedule,
+        originalBerthId: String? = null
+    ): Boolean {
+        val targetBerth = berths.firstOrNull { it.id == targetBerthId } ?: return false
+        val ignoreId = if (originalBerthId != null) schedule.id else null
+
+        val error = validateSchedule(
+            berth = targetBerth,
+            startDay = schedule.startDay,
+            endDay = schedule.endDay,
+            ignoreShipId = ignoreId
+        )
+        if (error != null) {
+            feedbackMessage = error
+            return false
         }
-        return null
+
+        if (originalBerthId != null && originalBerthId != targetBerthId) {
+            berths.firstOrNull { it.id == originalBerthId }
+                ?.schedules
+                ?.removeAll { it.id == schedule.id }
+            targetBerth.schedules.add(schedule)
+        } else {
+            val existingIndex = targetBerth.schedules.indexOfFirst { it.id == schedule.id }
+            if (existingIndex >= 0) {
+                targetBerth.schedules[existingIndex] = schedule
+            } else {
+                targetBerth.schedules.add(schedule)
+            }
+        }
+
+        feedbackMessage = if (originalBerthId != null) {
+            "Atracação de ${schedule.shipName} atualizada."
+        } else {
+            "Navio ${schedule.shipName} atracado em ${targetBerth.name}."
+        }
+        return true
     }
 
-    fun moveOrResizeShip(berthId: String, shipId: String, startDay: Int, endDay: Int): String? {
-        val berth = berths.firstOrNull { it.id == berthId } ?: return "Berço não encontrado."
-        val ship = berth.schedules.firstOrNull { it.id == shipId } ?: return "Atracação não encontrada."
-        // Não permita que um gesto rápido salte uma coluna bloqueada entre dois eventos.
-        if (startDay !in 1..30 || endDay !in 2..31 || startDay >= endDay) return "O intervalo deve permanecer entre os dias 1 e 30 (liberação até 31)."
-        val startDelta = startDay - ship.startDay
-        val endDelta = endDay - ship.endDay
-        val steps = maxOf(kotlin.math.abs(startDelta), kotlin.math.abs(endDelta))
-        for (step in 1..steps) {
-            val intermediate = ship.copy(
-                startDay = ship.startDay + (startDelta * step.toDouble() / steps).toInt(),
-                endDay = ship.endDay + (endDelta * step.toDouble() / steps).toInt(),
-            )
-            MooringRules.validate(berth, intermediate, activeTide, vesselCatalog.firstOrNull { it.imoCode == ship.imoCode })?.let { return it }
+    fun moveOrResizeShip(
+        berthId: String,
+        shipId: String,
+        newStartDay: Int,
+        newEndDay: Int
+    ): Boolean {
+        val berth = berths.firstOrNull { it.id == berthId } ?: return false
+        val index = berth.schedules.indexOfFirst { it.id == shipId }
+        if (index < 0) return false
+
+        val current = berth.schedules[index]
+        if (current.startDay == newStartDay && current.endDay == newEndDay) {
+            return true
         }
-        return addOrUpdateShip(berthId, ship.copy(startDay = startDay, endDay = endDay))
+
+        val error = validateSchedule(
+            berth = berth,
+            startDay = newStartDay,
+            endDay = newEndDay,
+            ignoreShipId = shipId
+        )
+        if (error != null) {
+            feedbackMessage = error
+            return false
+        }
+
+        berth.schedules[index] = current.copy(
+            startDay = newStartDay,
+            endDay = newEndDay
+        )
+        return true
     }
 
-    fun deleteShip(shipId: String) {
-        Snapshot.withMutableSnapshot { berths.forEach { b -> b.schedules.removeAll { it.id == shipId } } }
-        closeEditor()
+    fun deleteShip(berthId: String, shipId: String) {
+        val berth = berths.firstOrNull { it.id == berthId } ?: return
+        val removed = berth.schedules.firstOrNull { it.id == shipId }
+        berth.schedules.removeAll { it.id == shipId }
+        if (removed != null) {
+            feedbackMessage = "Atracação de ${removed.shipName} removida."
+        }
+    }
+
+    // =========================================================================
+    // RF005: Cadastro e Gestão dos Berços Portuários
+    // =========================================================================
+
+    fun addOrUpdateBerth(berth: Berth, isEdit: Boolean): Boolean {
+        val existingIndex = berths.indexOfFirst { it.id == berth.id }
+        if (isEdit && existingIndex >= 0) {
+            val existingSchedules = berths[existingIndex].schedules
+            berths[existingIndex] = berth.copy(schedules = existingSchedules)
+            feedbackMessage = "${berth.name} atualizado."
+            return true
+        }
+        if (!isEdit) {
+            berths.add(0, berth)
+            feedbackMessage = "${berth.name} cadastrado."
+            return true
+        }
+        return false
+    }
+
+    fun deleteBerth(berthId: String): Boolean {
+        val berth = berths.firstOrNull { it.id == berthId } ?: return false
+        if (berth.schedules.isNotEmpty()) {
+            feedbackMessage = "Não é possível excluir ${berth.name}: existem ${berth.schedules.size} atracação(ões) vinculada(s)."
+            return false
+        }
+        berths.removeAll { it.id == berthId }
+        currentPage = currentPage.coerceIn(1, totalPages)
+        feedbackMessage = "${berth.name} removido."
+        return true
+    }
+
+    // =========================================================================
+    // RF006: Catálogo de Cargas Portuárias
+    // =========================================================================
+
+    fun addOrUpdateCargo(item: PortCargoCatalogItem, originalCode: String? = null): Boolean {
+        val normalizedCode = item.productCode.trim()
+        val conflict = cargoCatalog.any {
+            it.productCode.equals(normalizedCode, ignoreCase = true) &&
+                !it.productCode.equals(originalCode, ignoreCase = true)
+        }
+        if (conflict) {
+            feedbackMessage = "Já existe uma carga com o código $normalizedCode."
+            return false
+        }
+        val index = if (originalCode != null) {
+            cargoCatalog.indexOfFirst { it.productCode == originalCode }
+        } else {
+            -1
+        }
+        if (index >= 0) {
+            cargoCatalog[index] = item
+            feedbackMessage = "Carga ${item.productName} atualizada."
+        } else {
+            cargoCatalog.add(0, item)
+            feedbackMessage = "Carga ${item.productName} cadastrada."
+        }
+        return true
+    }
+
+    fun deleteCargo(productCode: String) {
+        val removed = cargoCatalog.firstOrNull { it.productCode == productCode }
+        cargoCatalog.removeAll { it.productCode == productCode }
+        if (removed != null) {
+            feedbackMessage = "Carga ${removed.productName} removida."
+        }
+    }
+
+    // =========================================================================
+    // RF007: Catálogo de Navios Mercantes e Códigos IMO
+    // =========================================================================
+
+    fun addOrUpdateVessel(vessel: RegisteredVessel, originalImo: String? = null): Boolean {
+        val normalizedImo = vessel.imoCode.trim()
+        val conflict = vesselCatalog.any {
+            it.imoCode.equals(normalizedImo, ignoreCase = true) &&
+                !it.imoCode.equals(originalImo, ignoreCase = true)
+        }
+        if (conflict) {
+            feedbackMessage = "Já existe um navio cadastrado com $normalizedImo."
+            return false
+        }
+        val index = if (originalImo != null) {
+            vesselCatalog.indexOfFirst { it.imoCode == originalImo }
+        } else {
+            -1
+        }
+        if (index >= 0) {
+            vesselCatalog[index] = vessel
+            feedbackMessage = "Navio ${vessel.shipName} atualizado."
+        } else {
+            vesselCatalog.add(0, vessel)
+            feedbackMessage = "Navio ${vessel.shipName} cadastrado."
+        }
+        return true
+    }
+
+    fun deleteVessel(imoCode: String) {
+        val removed = vesselCatalog.firstOrNull { it.imoCode == imoCode }
+        vesselCatalog.removeAll { it.imoCode == imoCode }
+        if (removed != null) {
+            feedbackMessage = "Navio ${removed.shipName} removido do catálogo."
+        }
     }
 }
