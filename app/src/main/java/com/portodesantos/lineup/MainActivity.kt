@@ -37,6 +37,12 @@ import com.portodesantos.lineup.ui.screens.PortBerthsScreen
 import com.portodesantos.lineup.ui.screens.PortCargosScreen
 import com.portodesantos.lineup.ui.screens.PortShipsScreen
 import com.portodesantos.lineup.ui.screens.PortTidesScreen
+import com.portodesantos.lineup.ui.screens.RailAllocationScreen
+import com.portodesantos.lineup.ui.screens.RailArrivalsScreen
+import com.portodesantos.lineup.ui.screens.RailAxesScreen
+import com.portodesantos.lineup.ui.screens.RailBranchesScreen
+import com.portodesantos.lineup.ui.screens.RailLocomotivesScreen
+import com.portodesantos.lineup.ui.screens.RailPeraScreen
 import com.portodesantos.lineup.ui.screens.SettingsScreen
 import com.portodesantos.lineup.ui.screens.ShipMooringDialog
 import com.portodesantos.lineup.ui.theme.PortoDeSantosTheme
@@ -189,6 +195,45 @@ fun PortoDeSantosApp(
                                 editingSchedule = schedule
                             )
                         }
+                    )
+
+                    Screen.RailPera -> RailPeraScreen(
+                        peraSlots = viewModel.peraSlots,
+                        onAdvanceStatus = viewModel::advancePeraSlotStatus,
+                        onAddPeraSlot = viewModel::addPeraSlot
+                    )
+
+                    Screen.RailBranches -> RailBranchesScreen(
+                        moegas = viewModel.moegas,
+                        amvSwitches = viewModel.amvSwitches,
+                        onToggleAmv = viewModel::toggleAmvSwitch,
+                        onCycleMoegaStatus = viewModel::cycleMoegaStatus
+                    )
+
+                    Screen.RailAxes -> RailAxesScreen(
+                        axesAndYards = viewModel.axesAndYards,
+                        onUpdateOccupiedTracks = viewModel::updateAxisOccupiedTracks
+                    )
+
+                    Screen.RailLocomotives -> RailLocomotivesScreen(
+                        locomotives = viewModel.locomotives,
+                        wagons = viewModel.wagons,
+                        onSaveLocomotive = viewModel::addOrUpdateLocomotive,
+                        onDeleteLocomotive = viewModel::deleteLocomotive,
+                        onSaveWagon = viewModel::addOrUpdateWagon,
+                        onDeleteWagon = viewModel::deleteWagon
+                    )
+
+                    Screen.RailAllocation -> RailAllocationScreen(
+                        locomotives = viewModel.locomotives,
+                        wagons = viewModel.wagons,
+                        onToggleWagonAllocation = viewModel::toggleWagonAllocation
+                    )
+
+                    Screen.RailArrivals -> RailArrivalsScreen(
+                        railArrivals = viewModel.railArrivals,
+                        onSaveRailArrival = viewModel::addOrUpdateRailArrival,
+                        onDeleteRailArrival = viewModel::deleteRailArrival
                     )
 
                     Screen.Settings -> SettingsScreen(

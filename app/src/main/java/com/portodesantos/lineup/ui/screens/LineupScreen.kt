@@ -31,8 +31,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Waves
 import androidx.compose.material.icons.filled.ZoomOutMap
 import androidx.compose.material3.Button
@@ -43,10 +41,8 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -81,6 +77,8 @@ import com.portodesantos.lineup.data.model.CargoCategory
 import com.portodesantos.lineup.data.model.MooringStatus
 import com.portodesantos.lineup.data.model.ShipSchedule
 import com.portodesantos.lineup.data.model.TideTable
+import com.portodesantos.lineup.ui.components.PortSearchBar
+import com.portodesantos.lineup.ui.components.StatusBadge
 import com.portodesantos.lineup.ui.theme.CriticalTideRed
 import com.portodesantos.lineup.ui.theme.TideWaveBlue
 import kotlinx.coroutines.launch
@@ -155,20 +153,10 @@ fun LineupScreen(
 
         // 3. Busca textual
         item {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = onSearchQueryChange,
-                placeholder = { Text("Buscar por berço, navio, IMO ou carga...") },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { onSearchQueryChange("") }) {
-                            Icon(Icons.Filled.Clear, contentDescription = "Limpar busca")
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
+            PortSearchBar(
+                query = searchQuery,
+                placeholder = "Buscar por berço, navio, IMO ou carga...",
+                onQueryChange = onSearchQueryChange,
                 modifier = Modifier.fillMaxWidth()
             )
         }
@@ -604,18 +592,10 @@ private fun BerthTimelineCard(
                     )
                 }
                 Spacer(modifier = Modifier.width(8.dp))
-                Surface(
-                    color = berth.category.badgeColor.copy(alpha = 0.14f),
-                    shape = RoundedCornerShape(50)
-                ) {
-                    Text(
-                        text = berth.category.displayName,
-                        color = berth.category.badgeColor,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
+                StatusBadge(
+                    label = berth.category.displayName,
+                    color = berth.category.badgeColor
+                )
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))

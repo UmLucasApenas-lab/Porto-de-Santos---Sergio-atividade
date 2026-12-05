@@ -45,6 +45,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.portodesantos.lineup.data.model.MooringStatus
 import com.portodesantos.lineup.data.model.ShipSchedule
+import com.portodesantos.lineup.ui.components.SearchWithAddBar
+import com.portodesantos.lineup.ui.components.StatusBadge
 import com.portodesantos.lineup.ui.viewmodel.ArrivalEntry
 import java.text.NumberFormat
 import java.util.Locale
@@ -81,36 +83,13 @@ fun PortArrivalsScreen(
             .background(MaterialTheme.colorScheme.background)
             .padding(12.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = { Text("Buscar navio, IMO, carga ou berço...") },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = { query = "" }) {
-                            Icon(Icons.Filled.Clear, contentDescription = "Limpar")
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.weight(1f)
-            )
-            Button(
-                onClick = onAddShipClick,
-                shape = RoundedCornerShape(10.dp)
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Atracar")
-            }
-        }
+        SearchWithAddBar(
+            query = query,
+            placeholder = "Buscar navio, IMO, carga ou berço...",
+            onQueryChange = { query = it },
+            addButtonLabel = "Atracar",
+            onAddClick = onAddShipClick
+        )
 
         Spacer(modifier = Modifier.height(8.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -173,29 +152,11 @@ fun PortArrivalsScreen(
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
-                            Surface(
-                                color = ship.status.hullStripeColor.copy(alpha = 0.16f),
-                                shape = RoundedCornerShape(50)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(ship.status.hullStripeColor)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = ship.status.displayName,
-                                        color = ship.status.hullStripeColor,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
+                            StatusBadge(
+                                label = ship.status.displayName,
+                                color = ship.status.hullStripeColor,
+                                showDot = true
+                            )
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(

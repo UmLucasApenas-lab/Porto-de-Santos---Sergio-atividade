@@ -10,6 +10,7 @@ import com.portodesantos.lineup.data.model.ShipSchedule
 import com.portodesantos.lineup.data.model.TideDayStatus
 import com.portodesantos.lineup.data.model.TideHalfHourReading
 import com.portodesantos.lineup.data.model.TideTable
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -115,7 +116,7 @@ object SantosPortDefaultData {
                 // Curva astronômica semidiurna (~12h25m por ciclo) para o Porto de Santos
                 val angle = (slot / 48.0) * 4.0 * PI + phaseShift + (day * 0.35)
                 val height = (meanLevel + amplitude * sin(angle)).coerceAtLeast(0.05)
-                val roundedHeight = String.format("%.2f", height).replace(',', '.').toDouble()
+                val roundedHeight = String.format(Locale.US, "%.2f", height).toDouble()
                 TideHalfHourReading(
                     slotIndex = slot,
                     timeLabel = timeLabel,
@@ -125,8 +126,8 @@ object SantosPortDefaultData {
             }
             TideDayStatus(
                 day = day,
-                highTideMeters = String.format("%.2f", highTide).replace(',', '.').toDouble(),
-                lowTideMeters = String.format("%.2f", lowTide).replace(',', '.').toDouble(),
+                highTideMeters = String.format(Locale.US, "%.2f", highTide).toDouble(),
+                lowTideMeters = String.format(Locale.US, "%.2f", lowTide).toDouble(),
                 isCriticalLowTide = isCritical,
                 halfHourReadings = halfHourReadings
             )
@@ -184,7 +185,7 @@ object SantosPortDefaultData {
                 id = "BERTH-$numberFormatted",
                 name = "Berço $numberFormatted - Berço $code",
                 sectorName = sector,
-                maxDraft = String.format("%.1f", baseDraft + draftVariation).replace(',', '.').toDouble(),
+                maxDraft = String.format(Locale.US, "%.1f", baseDraft + draftVariation).toDouble(),
                 category = category,
                 schedules = mutableStateListOf()
             )

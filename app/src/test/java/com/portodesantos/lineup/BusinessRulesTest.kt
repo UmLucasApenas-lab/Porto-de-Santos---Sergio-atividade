@@ -1,10 +1,16 @@
 package com.portodesantos.lineup
 
 import androidx.compose.runtime.mutableStateListOf
+import com.portodesantos.lineup.data.model.AmvPosition
 import com.portodesantos.lineup.data.model.Berth
 import com.portodesantos.lineup.data.model.CargoCategory
+import com.portodesantos.lineup.data.model.LocomotiveStatus
 import com.portodesantos.lineup.data.model.MooringStatus
 import com.portodesantos.lineup.data.model.PortCargoCatalogItem
+import com.portodesantos.lineup.data.model.RailArrival
+import com.portodesantos.lineup.data.model.RailArrivalStatus
+import com.portodesantos.lineup.data.model.RailLocomotive
+import com.portodesantos.lineup.data.model.RailTrainStatus
 import com.portodesantos.lineup.data.model.RegisteredVessel
 import com.portodesantos.lineup.data.model.ShipSchedule
 import com.portodesantos.lineup.data.model.hasOverlap
@@ -134,5 +140,51 @@ class BusinessRulesTest {
         assertTrue(vm.vesselCatalog.any { it.imoCode == "IMO 8888888" })
         vm.deleteVessel("IMO 8888888")
         assertFalse(vm.vesselCatalog.any { it.imoCode == "IMO 8888888" })
+    }
+
+    @Test
+    fun rf010_to_rf016_railModuleOperationsWorkCorrectly() {
+        val vm = MainViewModel()
+
+        // RF010: Pera FIPS avança status
+        val firstSlot = vm.peraSlots.first()
+        assertEquals(RailTrainStatus.DESCARREGANDO, firstSlot.status)
+        vm.advancePeraSlotStatus(firstSlot.id)
+        assertEquals(RailTrainStatus.CONCLUIDO, vm.peraSlots.first().status)
+
+        // RF011: Chave AMV destravada comuta; travada bloqueia
+        val unlockedAmv = vm.amvSwitches.first { !it.isLocked }
+        val initialPos = unlockedAmv.position
+        assertTrue(vm.toggleAmvSwitch(unlockedAmv.id))
+        assertEquals(
+            if (initialPos == AmvPosition.VIA_PRINCIPAL) AmvPosition.DESVIO_MOEGA else AmvPosition.VIA_PRINCIPAL,
+            vm.amvSwitches.first { it.id == unlockedAmv.id }.position
+        )
+        val lockedAmv = vm.amvSwitches.first { it.isLocked }
+        assertFalse(vm.toggleAmvSwitch(lockedAmv.id))
+
+        // RF012: Eixos & Pátios ocupação
+        val axis = vm.axesAndYards.first()
+        val beforeTracks = axis.occupiedTracks
+        vm.updateAxisOccupiedTracks(axis.id, +1)
+        assertEquals(beforeTracks + 1, vm.axesAndYards.first().occupiedTracks)
+
+        // RF013 & RF014 & RF015: Locomotiva + Vagão RETIDO bloqueado na alocação
+        val newLoco = RailLocomotive("LOC-99", "MRS-9999", "GE AC44i", "MRS", 4400, LocomotiveStatus.ATIVA)
+        assertTrue(vm.addOrUpdateLocomotive(newLoco, isEdit = false))
+        val retainedWagon = vm.wagons.first { it.wagonCode == "TNQ-719004" }
+        assertFalse(vm.toggleWagonAllocation(retainedWagon.id, "LOC-99"))
+        val approvedFreeWagon = vm.wagons.first { it.wagonCode == "HPT-441099" }
+        assertTrue(vm.toggleWagonAllocation(approvedFreeWagon.id, "LOC-99"))
+        assertEquals("LOC-99", vm.wagons.first { it.id == approvedFreeWagon.id }.assignedLocomotiveId)
+        vm.deleteLocomotive("LOC-99")
+        assertNull(vm.wagons.first { it.id == approvedFreeWagon.id }.assignedLocomotiveId)
+
+        // RF016: Chegada de locomotivas
+        val arrival = RailArrival("RAR-99", "COMP-TEST", "MRS-7104", "Serra", "Moega TGG-01", "Soja", 70, 6500.0, "22:00", RailArrivalStatus.EM_TRANSITO)
+        assertTrue(vm.addOrUpdateRailArrival(arrival, isEdit = false))
+        assertTrue(vm.railArrivals.any { it.id == "RAR-99" })
+        vm.deleteRailArrival("RAR-99")
+        assertFalse(vm.railArrivals.any { it.id == "RAR-99" })
     }
 }

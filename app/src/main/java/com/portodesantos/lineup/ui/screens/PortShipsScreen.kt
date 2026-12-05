@@ -47,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.portodesantos.lineup.data.model.RegisteredVessel
+import com.portodesantos.lineup.ui.components.SearchWithAddBar
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -81,39 +82,16 @@ fun PortShipsScreen(
             .background(MaterialTheme.colorScheme.background)
             .padding(12.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = { Text("Buscar navio, IMO ou classe...") },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = { query = "" }) {
-                            Icon(Icons.Filled.Clear, contentDescription = "Limpar")
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.weight(1f)
-            )
-            Button(
-                onClick = {
-                    editingVessel = null
-                    showDialog = true
-                },
-                shape = RoundedCornerShape(10.dp)
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Novo")
+        SearchWithAddBar(
+            query = query,
+            placeholder = "Buscar navio, IMO ou classe...",
+            onQueryChange = { query = it },
+            addButtonLabel = "Novo",
+            onAddClick = {
+                editingVessel = null
+                showDialog = true
             }
-        }
+        )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = "${filtered.size} embarcações cadastradas (toque para editar)",

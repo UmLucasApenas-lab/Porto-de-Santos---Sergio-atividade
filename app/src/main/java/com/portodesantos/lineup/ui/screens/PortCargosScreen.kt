@@ -52,6 +52,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.portodesantos.lineup.data.model.CargoCategory
 import com.portodesantos.lineup.data.model.PortCargoCatalogItem
+import com.portodesantos.lineup.ui.components.SearchWithAddBar
+import com.portodesantos.lineup.ui.components.StatusBadge
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -88,39 +90,16 @@ fun PortCargosScreen(
             .background(MaterialTheme.colorScheme.background)
             .padding(12.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = { Text("Buscar produto ou código...") },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = { query = "" }) {
-                            Icon(Icons.Filled.Clear, contentDescription = "Limpar")
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.weight(1f)
-            )
-            Button(
-                onClick = {
-                    editingCargo = null
-                    showDialog = true
-                },
-                shape = RoundedCornerShape(10.dp)
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Nova")
+        SearchWithAddBar(
+            query = query,
+            placeholder = "Buscar produto ou código...",
+            onQueryChange = { query = it },
+            addButtonLabel = "Nova",
+            onAddClick = {
+                editingCargo = null
+                showDialog = true
             }
-        }
+        )
 
         Spacer(modifier = Modifier.height(8.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -185,18 +164,10 @@ fun PortCargosScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Surface(
-                            color = item.category.badgeColor.copy(alpha = 0.14f),
-                            shape = RoundedCornerShape(50)
-                        ) {
-                            Text(
-                                text = item.category.displayName,
-                                color = item.category.badgeColor,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
+                        StatusBadge(
+                            label = item.category.displayName,
+                            color = item.category.badgeColor
+                        )
                     }
                 }
             }

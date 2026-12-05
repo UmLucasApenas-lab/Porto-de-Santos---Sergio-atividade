@@ -55,6 +55,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.portodesantos.lineup.data.model.Berth
 import com.portodesantos.lineup.data.model.CargoCategory
+import com.portodesantos.lineup.ui.components.SearchWithAddBar
+import com.portodesantos.lineup.ui.components.StatusBadge
 import java.util.UUID
 
 /**
@@ -89,39 +91,16 @@ fun PortBerthsScreen(
             .background(MaterialTheme.colorScheme.background)
             .padding(12.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = { Text("Buscar berço ou setor...") },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = { query = "" }) {
-                            Icon(Icons.Filled.Clear, contentDescription = "Limpar")
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.weight(1f)
-            )
-            Button(
-                onClick = {
-                    editingBerth = null
-                    showDialog = true
-                },
-                shape = RoundedCornerShape(10.dp)
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Novo")
+        SearchWithAddBar(
+            query = query,
+            placeholder = "Buscar berço ou setor...",
+            onQueryChange = { query = it },
+            addButtonLabel = "Novo",
+            onAddClick = {
+                editingBerth = null
+                showDialog = true
             }
-        }
+        )
 
         Spacer(modifier = Modifier.height(8.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -190,18 +169,10 @@ fun PortBerthsScreen(
                                 style = MaterialTheme.typography.labelSmall
                             )
                         }
-                        Surface(
-                            color = berth.category.badgeColor.copy(alpha = 0.14f),
-                            shape = RoundedCornerShape(50)
-                        ) {
-                            Text(
-                                text = berth.category.displayName,
-                                color = berth.category.badgeColor,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
+                        StatusBadge(
+                            label = berth.category.displayName,
+                            color = berth.category.badgeColor
+                        )
                     }
                 }
             }
