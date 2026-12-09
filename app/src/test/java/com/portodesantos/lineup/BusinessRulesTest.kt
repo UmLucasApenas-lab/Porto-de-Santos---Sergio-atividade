@@ -4,6 +4,9 @@ import androidx.compose.runtime.mutableStateListOf
 import com.portodesantos.lineup.data.model.AmvPosition
 import com.portodesantos.lineup.data.model.Berth
 import com.portodesantos.lineup.data.model.CargoCategory
+import com.portodesantos.lineup.data.model.HighwayCargoItem
+import com.portodesantos.lineup.data.model.HighwayLine
+import com.portodesantos.lineup.data.model.HighwayTimeUtils
 import com.portodesantos.lineup.data.model.LocomotiveStatus
 import com.portodesantos.lineup.data.model.MooringStatus
 import com.portodesantos.lineup.data.model.PortCargoCatalogItem
@@ -11,9 +14,12 @@ import com.portodesantos.lineup.data.model.RailArrival
 import com.portodesantos.lineup.data.model.RailArrivalStatus
 import com.portodesantos.lineup.data.model.RailLocomotive
 import com.portodesantos.lineup.data.model.RailTrainStatus
+import com.portodesantos.lineup.data.model.RegisteredTruck
 import com.portodesantos.lineup.data.model.RegisteredVessel
 import com.portodesantos.lineup.data.model.ShipSchedule
+import com.portodesantos.lineup.data.model.TruckSchedule
 import com.portodesantos.lineup.data.model.hasOverlap
+import com.portodesantos.lineup.data.remote.BackendConfig
 import com.portodesantos.lineup.ui.viewmodel.ApiConnectionStatus
 import com.portodesantos.lineup.ui.viewmodel.MainViewModel
 import org.junit.Assert.assertEquals
@@ -186,5 +192,120 @@ class BusinessRulesTest {
         assertTrue(vm.railArrivals.any { it.id == "RAR-99" })
         vm.deleteRailArrival("RAR-99")
         assertFalse(vm.railArrivals.any { it.id == "RAR-99" })
+
+        // RN011: Simulação horária da Pera FIPS (00h..23h)
+        vm.setPeraHour(23)
+        vm.stepPeraHour(1)
+        assertEquals(0, vm.selectedPeraHour)
+        vm.stepPeraHour(-1)
+        assertEquals(23, vm.selectedPeraHour)
+    }
+
+    @Test
+    fun rf017_to_rf022_highwayModuleAndBusinessRulesWorkCorrectly() {
+        val vm = MainViewModel()
+
+        // 180 docas físicas, 5 docas/página = 36 páginas
+        assertEquals(180, vm.highwayLines.size)
+        assertEquals(36, vm.highwayTotalPages)
+        assertEquals(5, vm.pagedHighwayLines.size)
+        assertEquals("LINHA-001", vm.highwayLines.first().code)
+        assertEquals("LINHA-180", vm.highwayLines.last().code)
+
+        // 6 setores + 1 Ecopátio Cubatão (ECO-01)
+        assertEquals(7, vm.highwaySectors.size)
+        assertTrue(vm.highwaySectors.any { it.code == "ECO-01" && it.isEcopatio })
+
+        // 30 caminhões e 11 perfis de carga (↓ Descarga / ↑ Retorno)
+        assertEquals(30, vm.registeredTrucks.size)
+        assertEquals(11, vm.highwayCargos.size)
+        assertTrue(vm.highwayCargos.any { !it.isReturn })
+        assertTrue(vm.highwayCargos.any { it.isReturn })
+
+        // RN016: Grade de 96 slots de 15 minutos
+        assertEquals("00:00", HighwayTimeUtils.slotToTimeLabel(0))
+        assertEquals("00:15", HighwayTimeUtils.slotToTimeLabel(1))
+        assertEquals("24:00", HighwayTimeUtils.slotToTimeLabel(96))
+        assertEquals("3h00", HighwayTimeUtils.slotsToDurationLabel(12))
+
+        // RN017: Bloqueio de sobreposição na mesma doca e mesmo dia
+        val line = HighwayLine(
+            id = "L-TEST",
+            code = "LINHA-999",
+            name = "Doca Teste",
+            dockNumber = 999,
+            sectorCode = "SET-01",
+            sectorName = "Outeirinhos",
+            cargoProfile = "Soja",
+            sectorColorHex = 0xFF1565C0,
+            trucks = listOf(
+                TruckSchedule(
+                    id = "T-1",
+                    plate = "BRA2E19",
+                    fleetCode = "FRT-101",
+                    carrier = "JSL",
+                    configuration = "Rodotrem (74.0 t)",
+                    day = 10,
+                    startSlot = 16,
+                    endSlot = 24,
+                    dischargeCargo = "Soja",
+                    returnCargo = "Vazio",
+                    tonnage = 50.0
+                )
+            )
+        )
+        assertFalse(line.hasOverlap(24, 32, day = 10))
+        assertFalse(line.hasOverlap(16, 24, day = 11))
+        assertTrue(line.hasOverlap(20, 28, day = 10))
+        assertFalse(line.hasOverlap(20, 28, day = 10, ignoreTruckId = "T-1"))
+
+        // Agendamento via ViewModel + validação de sobreposição + exclusão
+        val targetLine = vm.highwayLines.last()
+        val sched = TruckSchedule(
+            id = "AG-TEST-1",
+            plate = "TST1A23",
+            fleetCode = "FRT-999",
+            carrier = "Teste Logística",
+            configuration = "Bitrem (57.0 t)",
+            day = 28,
+            startSlot = 40,
+            endSlot = 48,
+            dischargeCargo = "Soja em Grãos (Exportação)",
+            returnCargo = "Fertilizante NPK / Ureia",
+            tonnage = 42.0
+        )
+        assertTrue(vm.addOrUpdateTruck(targetLine.id, sched))
+        val overlapSched = sched.copy(id = "AG-TEST-2", startSlot = 44, endSlot = 52)
+        assertFalse(vm.addOrUpdateTruck(targetLine.id, overlapSched))
+        vm.deleteTruck(targetLine.id, "AG-TEST-1")
+        assertFalse(vm.allHighwayAppointments.any { it.schedule.id == "AG-TEST-1" })
+
+        // RF020: CRUD Caminhões
+        val newTruck = RegisteredTruck("trk-99", "ABC1D23", "FRT-900", "Porto Express", "Rodotrem (74.0 t)", 74.0, "Soja", "NPK")
+        assertTrue(vm.addOrUpdateRegisteredTruck(newTruck, isEdit = false))
+        assertEquals(31, vm.registeredTrucks.size)
+        vm.deleteRegisteredTruck("trk-99")
+        assertEquals(30, vm.registeredTrucks.size)
+
+        // RF021: CRUD Cargas Rodoviárias
+        val newCargo = HighwayCargoItem("hc-99", "CAF-D", "Café em Sacas", false, "Empilhadeira", 6, 0xFF1565C0)
+        assertTrue(vm.addOrUpdateHighwayCargo(newCargo, isEdit = false))
+        assertEquals(12, vm.highwayCargos.size)
+        vm.deleteHighwayCargo("hc-99")
+        assertEquals(11, vm.highwayCargos.size)
+    }
+
+    @Test
+    fun backendConfig_normalizesAndValidatesUrls() {
+        assertEquals("http://10.0.2.2:8080", BackendConfig.normalizeUrl("  http://10.0.2.2:8080/  "))
+        assertTrue(BackendConfig.isValidHttpUrl(BackendConfig.PRESET_WIFI))
+        assertTrue(BackendConfig.isValidHttpUrl(BackendConfig.PRESET_EMULATOR))
+        assertTrue(BackendConfig.isValidHttpUrl(BackendConfig.PRESET_LOCAL))
+        assertFalse(BackendConfig.isValidHttpUrl("ftp://invalid"))
+
+        BackendConfig.setBaseUrl(BackendConfig.PRESET_WIFI)
+        assertEquals(BackendConfig.PRESET_WIFI, BackendConfig.getBaseUrl())
+        BackendConfig.resetDefault()
+        assertEquals(BackendConfig.DEFAULT_BASE_URL, BackendConfig.getBaseUrl())
     }
 }

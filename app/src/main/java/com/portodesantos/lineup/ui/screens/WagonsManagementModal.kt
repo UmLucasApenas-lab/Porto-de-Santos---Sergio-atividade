@@ -27,6 +27,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -48,6 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.portodesantos.lineup.data.model.RailLocomotive
 import com.portodesantos.lineup.data.model.RailWagon
 import com.portodesantos.lineup.data.model.WagonInspectionStatus
 import java.util.UUID
@@ -55,18 +60,26 @@ import java.util.UUID
 /**
  * Modal de Cadastro e Inspeção de Vagões Ferroviários (RF014).
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun WagonsManagementModal(
     wagons: List<RailWagon>,
     filterLocomotiveId: String?,
     filterLocomotivePrefix: String?,
+    locomotives: List<RailLocomotive> = emptyList(),
     onSaveWagon: (wagon: RailWagon, isEdit: Boolean) -> Boolean,
     onDeleteWagon: (wagonId: String) -> Unit,
     onDismiss: () -> Unit
 ) {
     var editingWagon by remember { mutableStateOf<RailWagon?>(null) }
     var showForm by remember { mutableStateOf(false) }
+    var selectedLocoId by remember(filterLocomotiveId) { mutableStateOf(filterLocomotiveId) }
+    var locoDropdownExpanded by remember { mutableStateOf(false) }
+
+    val activeLocoPrefix = remember(selectedLocoId, filterLocomotivePrefix, locomotives) {
+        if (selectedLocoId == null) null
+        else locomotives.firstOrNull { it.id == selectedLocoId }?.prefix ?: filterLocomotivePrefix
+    }
 
     var wagonCode by remember { mutableStateOf("HPT-441200") }
     var wagonType by remember { mutableStateOf("Hopper Fechado") }
@@ -74,17 +87,17 @@ fun WagonsManagementModal(
     var inspectionStatus by remember { mutableStateOf(WagonInspectionStatus.APROVADO) }
     var inspectionDate by remember { mutableStateOf("04/12/2026") }
 
-    val visibleWagons = remember(wagons, filterLocomotiveId) {
-        if (filterLocomotiveId == null) wagons
-        else wagons.filter { it.assignedLocomotiveId == filterLocomotiveId }
+    val visibleWagons = remember(wagons, selectedLocoId) {
+        if (selectedLocoId == null) wagons
+        else wagons.filter { it.assignedLocomotiveId == selectedLocoId }
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = if (filterLocomotivePrefix != null) {
-                    "Vagões & Inspeção ($filterLocomotivePrefix)"
+                text = if (activeLocoPrefix != null) {
+                    "Vagões & Inspeção ($activeLocoPrefix)"
                 } else {
                     "Cadastro e Inspeção de Vagões"
                 },
@@ -96,9 +109,49 @@ fun WagonsManagementModal(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 430.dp),
+                    .heightIn(max = 460.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                if (locomotives.isNotEmpty()) {
+                    ExposedDropdownMenuBox(
+                        expanded = locoDropdownExpanded,
+                        onExpandedChange = { locoDropdownExpanded = !locoDropdownExpanded }
+                    ) {
+                        OutlinedTextField(
+                            value = activeLocoPrefix ?: "Todas as Locomotivas",
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Filtrar por Locomotiva") },
+                            trailingIcon = {
+                                ExposedDropdownMenuDefaults.TrailingIcon(expanded = locoDropdownExpanded)
+                            },
+                            modifier = Modifier
+                                .menuAnchor()
+                                .fillMaxWidth()
+                        )
+                        ExposedDropdownMenu(
+                            expanded = locoDropdownExpanded,
+                            onDismissRequest = { locoDropdownExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Todas as Locomotivas (${wagons.size} vagões)") },
+                                onClick = {
+                                    selectedLocoId = null
+                                    locoDropdownExpanded = false
+                                }
+                            )
+                            locomotives.forEach { loco ->
+                                DropdownMenuItem(
+                                    text = { Text("${loco.prefix} • ${loco.model}") },
+                                    onClick = {
+                                        selectedLocoId = loco.id
+                                        locoDropdownExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -186,7 +239,7 @@ fun WagonsManagementModal(
                                         capacityTons = cap,
                                         inspectionStatus = inspectionStatus,
                                         lastInspectionDate = inspectionDate,
-                                        assignedLocomotiveId = editingWagon?.assignedLocomotiveId ?: filterLocomotiveId
+                                        assignedLocomotiveId = editingWagon?.assignedLocomotiveId ?: selectedLocoId
                                     )
                                     if (onSaveWagon(wagon, editingWagon != null)) {
                                         showForm = false

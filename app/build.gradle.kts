@@ -12,8 +12,8 @@ android {
         applicationId = "com.portodesantos.lineup"
         minSdk = 28
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0-mock"
+        versionCode = 2
+        versionName = "2.0.0-multimodal"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -72,6 +72,10 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
+
+    // Integração REST + Serialização JSON (RF002 / RN022 / RNF004)
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.google.code.gson:gson:2.10.1")
 
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")

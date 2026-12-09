@@ -7,11 +7,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.portodesantos.lineup.data.local.SantosHighwayDefaultData
 import com.portodesantos.lineup.data.local.SantosPortDefaultData
 import com.portodesantos.lineup.data.local.SantosRailDefaultData
 import com.portodesantos.lineup.data.model.AmvPosition
 import com.portodesantos.lineup.data.model.Berth
 import com.portodesantos.lineup.data.model.CargoCategory
+import com.portodesantos.lineup.data.model.HighwayAppointmentEntry
+import com.portodesantos.lineup.data.model.HighwayCargoItem
+import com.portodesantos.lineup.data.model.HighwayLine
+import com.portodesantos.lineup.data.model.HighwaySector
+import com.portodesantos.lineup.data.model.HighwayTimeUtils
 import com.portodesantos.lineup.data.model.PortCargoCatalogItem
 import com.portodesantos.lineup.data.model.RailAmvSwitch
 import com.portodesantos.lineup.data.model.RailArrival
@@ -22,12 +28,16 @@ import com.portodesantos.lineup.data.model.RailMoega
 import com.portodesantos.lineup.data.model.RailPeraSlot
 import com.portodesantos.lineup.data.model.RailTrainStatus
 import com.portodesantos.lineup.data.model.RailWagon
+import com.portodesantos.lineup.data.model.RegisteredTruck
 import com.portodesantos.lineup.data.model.RegisteredVessel
 import com.portodesantos.lineup.data.model.ShipSchedule
 import com.portodesantos.lineup.data.model.TideTable
+import com.portodesantos.lineup.data.model.TruckSchedule
 import com.portodesantos.lineup.data.model.WagonInspectionStatus
 import com.portodesantos.lineup.data.model.hasOverlap
-import com.portodesantos.lineup.data.remote.RestConnectionTester
+import com.portodesantos.lineup.data.remote.ApiResult
+import com.portodesantos.lineup.data.remote.BackendApiClient
+import com.portodesantos.lineup.data.remote.BackendConfig
 import kotlinx.coroutines.launch
 
 /**
@@ -42,10 +52,10 @@ data class ArrivalEntry(
  * Estado da conexão REST para exibição no AppDrawer (RF001) e SettingsScreen (RF002).
  */
 enum class ApiConnectionStatus(val label: String) {
-    MOCK_LOCAL("Modo Local / Mock"),
+    MOCK_LOCAL("Modo Local / Offline"),
     TESTING("Testando Conexão..."),
-    CONNECTED("API REST Conectada"),
-    ERROR("API Offline / Erro")
+    CONNECTED("API Online (LineupBackend)"),
+    ERROR("Modo Local / Offline")
 }
 
 /**
@@ -57,7 +67,7 @@ class MainViewModel : ViewModel() {
     companion object {
         const val PAGE_SIZE = 5
         const val TIMELINE_DAYS = 30
-        const val DEFAULT_API_URL = "http://10.0.2.2:8080/api/v1"
+        const val DEFAULT_API_URL = BackendConfig.DEFAULT_BASE_URL
     }
 
     val berths = mutableStateListOf<Berth>().apply {
@@ -108,6 +118,38 @@ class MainViewModel : ViewModel() {
         addAll(SantosRailDefaultData.getRailArrivals())
     }
 
+    var selectedPeraHour by mutableIntStateOf(10)
+        private set
+
+    // =========================================================================
+    // Estado Reativo do Módulo Rodoviário (RF017 a RF022)
+    // =========================================================================
+
+    val highwayLines = mutableStateListOf<HighwayLine>().apply {
+        addAll(SantosHighwayDefaultData.defaultLines())
+    }
+
+    val highwaySectors = mutableStateListOf<HighwaySector>().apply {
+        addAll(SantosHighwayDefaultData.defaultSectors())
+    }
+
+    val registeredTrucks = mutableStateListOf<RegisteredTruck>().apply {
+        addAll(SantosHighwayDefaultData.defaultRegisteredTrucks())
+    }
+
+    val highwayCargos = mutableStateListOf<HighwayCargoItem>().apply {
+        addAll(SantosHighwayDefaultData.defaultCargos())
+    }
+
+    var selectedHighwayDay by mutableIntStateOf(1)
+        private set
+
+    var highwayPage by mutableIntStateOf(1)
+        private set
+
+    var highwaySearchQuery by mutableStateOf("")
+        private set
+
     var searchQuery by mutableStateOf("")
         private set
 
@@ -121,19 +163,25 @@ class MainViewModel : ViewModel() {
         private set
 
     // RF001 & RF002: Estado da API REST
-    var apiBaseUrl by mutableStateOf(DEFAULT_API_URL)
+    var apiBaseUrl by mutableStateOf(BackendConfig.getBaseUrl())
         private set
 
-    var useRemoteApi by mutableStateOf(false)
+    var useRemoteApi by mutableStateOf(BackendConfig.isRemoteEnabled())
         private set
 
     var apiStatus by mutableStateOf(ApiConnectionStatus.MOCK_LOCAL)
         private set
 
+    var isLoading by mutableStateOf(false)
+        private set
+
+    val isOnline: Boolean
+        get() = apiStatus == ApiConnectionStatus.CONNECTED
+
     var apiLastLatencyMs by mutableStateOf<Long?>(null)
         private set
 
-    var apiLastTestDetail by mutableStateOf("Operando em modo offline com repositório local mockado.")
+    var apiLastTestDetail by mutableStateOf("Operando em modo offline com repositório local (RN025).")
         private set
 
     /**
@@ -245,30 +293,41 @@ class MainViewModel : ViewModel() {
     // RF001 & RF002: Configuração Dinâmica de Endereço REST e Teste de Conexão
     // =========================================================================
 
+    fun syncConfigFromStorage() {
+        apiBaseUrl = BackendConfig.getBaseUrl()
+        useRemoteApi = BackendConfig.isRemoteEnabled()
+    }
+
     fun updateApiBaseUrl(url: String) {
         apiBaseUrl = url
     }
 
+    fun applyApiPreset(presetUrl: String) {
+        apiBaseUrl = BackendConfig.setBaseUrl(presetUrl)
+        feedbackMessage = "Preset aplicado: $apiBaseUrl"
+    }
+
     fun resetDefaultApiUrl() {
-        apiBaseUrl = DEFAULT_API_URL
-        feedbackMessage = "Endereço REST restaurado para o padrão."
+        apiBaseUrl = BackendConfig.resetDefault()
+        feedbackMessage = "Endereço REST restaurado para o padrão ($apiBaseUrl)."
     }
 
     fun toggleRemoteApi(enabled: Boolean) {
         useRemoteApi = enabled
+        BackendConfig.setRemoteEnabled(enabled)
         if (!enabled) {
             apiStatus = ApiConnectionStatus.MOCK_LOCAL
             apiLastLatencyMs = null
-            apiLastTestDetail = "Operando em modo offline com repositório local mockado."
-            feedbackMessage = "Modo Local / Mock ativado."
+            apiLastTestDetail = "Operando em modo offline com repositório local (RN025)."
+            feedbackMessage = "Modo Local / Offline ativado."
         } else {
             testApiConnection()
         }
     }
 
     fun testApiConnection() {
-        val rawUrl = apiBaseUrl.trim().trimEnd('/')
-        if (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) {
+        val rawUrl = BackendConfig.normalizeUrl(apiBaseUrl)
+        if (!BackendConfig.isValidHttpUrl(rawUrl)) {
             apiStatus = ApiConnectionStatus.ERROR
             apiLastLatencyMs = null
             apiLastTestDetail = "URL inválida: utilize prefixo http:// ou https://"
@@ -276,18 +335,109 @@ class MainViewModel : ViewModel() {
             return
         }
 
+        apiBaseUrl = BackendConfig.setBaseUrl(rawUrl)
         apiStatus = ApiConnectionStatus.TESTING
         apiLastTestDetail = "Verificando disponibilidade de $rawUrl..."
 
         viewModelScope.launch {
-            val result = RestConnectionTester.checkHealth(rawUrl)
+            isLoading = true
+            val result = BackendApiClient.checkConnection(rawUrl)
             apiStatus = result.status
             apiLastLatencyMs = result.latencyMs
             apiLastTestDetail = result.detail
             if (result.status == ApiConnectionStatus.CONNECTED) {
                 useRemoteApi = true
+                BackendConfig.setRemoteEnabled(true)
+                loadAllDataInternal(silentConnectionCheck = true)
+            } else {
+                isLoading = false
             }
             feedbackMessage = result.detail
+        }
+    }
+
+    /**
+     * Sincroniza os três modais (PORTOS, FERROVIA, RODOVIA) com o LineupBackend (RF001/RF002/RN025).
+     * Em caso de falha de rede ou backend indisponível, preserva os dados locais sem travar a UI.
+     */
+    fun loadAllData() {
+        viewModelScope.launch {
+            loadAllDataInternal(silentConnectionCheck = false)
+        }
+    }
+
+    private suspend fun loadAllDataInternal(silentConnectionCheck: Boolean) {
+        isLoading = true
+        try {
+            if (!silentConnectionCheck) {
+                val health = BackendApiClient.checkConnection(apiBaseUrl)
+                apiStatus = health.status
+                apiLastLatencyMs = health.latencyMs
+                apiLastTestDetail = health.detail
+                if (health.status != ApiConnectionStatus.CONNECTED) {
+                    feedbackMessage = "Modo Local / Offline ativo (backend indisponível em $apiBaseUrl)."
+                    return
+                }
+                useRemoteApi = true
+                BackendConfig.setRemoteEnabled(true)
+            }
+
+            var syncedSections = 0
+            (BackendApiClient.getPortBerths() as? ApiResult.Success)?.data?.takeIf { it.isNotEmpty() }?.let {
+                berths.clear(); berths.addAll(it); syncedSections++
+            }
+            (BackendApiClient.getPortTidesFull() as? ApiResult.Success)?.data?.takeIf { it.isNotEmpty() }?.let {
+                tideTables.clear(); tideTables.addAll(it); syncedSections++
+            }
+            (BackendApiClient.getPortVessels() as? ApiResult.Success)?.data?.takeIf { it.isNotEmpty() }?.let {
+                vesselCatalog.clear(); vesselCatalog.addAll(it); syncedSections++
+            }
+            (BackendApiClient.getPortCargos() as? ApiResult.Success)?.data?.takeIf { it.isNotEmpty() }?.let {
+                cargoCatalog.clear(); cargoCatalog.addAll(it); syncedSections++
+            }
+            (BackendApiClient.getRailBranches() as? ApiResult.Success)?.data?.takeIf { it.isNotEmpty() }?.let {
+                moegas.clear(); moegas.addAll(it); syncedSections++
+            }
+            (BackendApiClient.getRailAxesYards() as? ApiResult.Success)?.data?.takeIf { it.isNotEmpty() }?.let {
+                axesAndYards.clear(); axesAndYards.addAll(it); syncedSections++
+            }
+            (BackendApiClient.getRailLocomotives() as? ApiResult.Success)?.data?.takeIf { it.isNotEmpty() }?.let {
+                locomotives.clear(); locomotives.addAll(it); syncedSections++
+            }
+            (BackendApiClient.getRailWagons() as? ApiResult.Success)?.data?.takeIf { it.isNotEmpty() }?.let {
+                wagons.clear(); wagons.addAll(it); syncedSections++
+            }
+            (BackendApiClient.getRailArrivals() as? ApiResult.Success)?.data?.takeIf { it.isNotEmpty() }?.let {
+                railArrivals.clear(); railArrivals.addAll(it); syncedSections++
+            }
+            (BackendApiClient.getHighwayLines(includeTrucks = true) as? ApiResult.Success)?.data?.takeIf { it.isNotEmpty() }?.let {
+                highwayLines.clear(); highwayLines.addAll(it); syncedSections++
+            }
+            (BackendApiClient.getHighwaySectors() as? ApiResult.Success)?.data?.takeIf { it.isNotEmpty() }?.let {
+                highwaySectors.clear(); highwaySectors.addAll(it); syncedSections++
+            }
+            (BackendApiClient.getHighwayTrucks() as? ApiResult.Success)?.data?.takeIf { it.isNotEmpty() }?.let {
+                registeredTrucks.clear(); registeredTrucks.addAll(it); syncedSections++
+            }
+            (BackendApiClient.getHighwayCargos() as? ApiResult.Success)?.data?.takeIf { it.isNotEmpty() }?.let {
+                highwayCargos.clear(); highwayCargos.addAll(it); syncedSections++
+            }
+
+            if (!silentConnectionCheck) {
+                feedbackMessage = "Sincronização concluída ($syncedSections coleções atualizadas)."
+            }
+        } finally {
+            isLoading = false
+        }
+    }
+
+    private fun syncRemoteMutation(block: suspend () -> ApiResult<String>) {
+        if (!isOnline) return
+        viewModelScope.launch {
+            val result = block()
+            if (result is ApiResult.Error) {
+                feedbackMessage = result.message
+            }
         }
     }
 
@@ -518,6 +668,14 @@ class MainViewModel : ViewModel() {
     // RF010: Topologia da Pera Ferroviária FIPS e Grade Horária
     // =========================================================================
 
+    fun setPeraHour(hour: Int) {
+        selectedPeraHour = hour.coerceIn(0, 23)
+    }
+
+    fun stepPeraHour(delta: Int) {
+        selectedPeraHour = (selectedPeraHour + delta + 24) % 24
+    }
+
     fun advancePeraSlotStatus(slotId: String) {
         val idx = peraSlots.indexOfFirst { it.id == slotId }
         if (idx < 0) return
@@ -711,6 +869,234 @@ class MainViewModel : ViewModel() {
         railArrivals.removeAll { it.id == arrivalId }
         if (removed != null) {
             feedbackMessage = "Chegada ${removed.compositionCode} removida."
+            syncRemoteMutation { BackendApiClient.deleteRailArrival(arrivalId) }
+        }
+    }
+
+    // =========================================================================
+    // RF017 a RF022: Módulo Rodoviário (180 Docas, 96 Slots de 15 min, RN016-RN021)
+    // =========================================================================
+
+    val filteredHighwayLines: List<HighwayLine>
+        get() {
+            val q = highwaySearchQuery.trim().lowercase()
+            if (q.isEmpty()) return highwayLines
+            return highwayLines.filter { line ->
+                line.code.lowercase().contains(q) ||
+                    line.name.lowercase().contains(q) ||
+                    line.sectorCode.lowercase().contains(q) ||
+                    line.sectorName.lowercase().contains(q) ||
+                    line.cargoProfile.lowercase().contains(q) ||
+                    line.trucks.any { t ->
+                        t.plate.lowercase().contains(q) ||
+                            t.fleetCode.lowercase().contains(q) ||
+                            t.carrier.lowercase().contains(q)
+                    }
+            }
+        }
+
+    val highwayTotalPages: Int
+        get() = ((filteredHighwayLines.size + HighwayTimeUtils.DOCKS_PER_PAGE - 1) /
+            HighwayTimeUtils.DOCKS_PER_PAGE).coerceAtLeast(1)
+
+    val pagedHighwayLines: List<HighwayLine>
+        get() {
+            val safePage = highwayPage.coerceIn(1, highwayTotalPages)
+            val fromIndex = (safePage - 1) * HighwayTimeUtils.DOCKS_PER_PAGE
+            val toIndex = (fromIndex + HighwayTimeUtils.DOCKS_PER_PAGE).coerceAtMost(filteredHighwayLines.size)
+            return if (fromIndex < filteredHighwayLines.size) {
+                filteredHighwayLines.subList(fromIndex, toIndex)
+            } else {
+                emptyList()
+            }
+        }
+
+    val totalHighwayAppointments: Int
+        get() = highwayLines.sumOf { it.trucks.size }
+
+    val dayHighwayAppointmentsCount: Int
+        get() = highwayLines.sumOf { line -> line.trucks.count { it.day == selectedHighwayDay } }
+
+    val allHighwayAppointments: List<HighwayAppointmentEntry>
+        get() = highwayLines.flatMap { line ->
+            line.trucks.map { schedule ->
+                HighwayAppointmentEntry(
+                    lineId = line.id,
+                    lineCode = line.code,
+                    lineName = line.name,
+                    sectorCode = line.sectorCode,
+                    sectorName = line.sectorName,
+                    schedule = schedule
+                )
+            }
+        }.sortedWith(compareBy({ it.schedule.day }, { it.schedule.startSlot }, { it.lineCode }))
+
+    fun selectHighwayDay(day: Int) {
+        selectedHighwayDay = day.coerceIn(1, HighwayTimeUtils.DAYS_IN_MONTH)
+    }
+
+    fun updateHighwaySearchQuery(query: String) {
+        highwaySearchQuery = query
+        highwayPage = 1
+    }
+
+    fun goToHighwayPage(page: Int) {
+        highwayPage = page.coerceIn(1, highwayTotalPages)
+    }
+
+    fun nextHighwayPage() {
+        if (highwayPage < highwayTotalPages) highwayPage++
+    }
+
+    fun previousHighwayPage() {
+        if (highwayPage > 1) highwayPage--
+    }
+
+    /**
+     * Validação de janela rodoviária (RN016 + RN017):
+     * - Dia entre 1 e 30
+     * - Slots dentro de 0..96 com startSlot < endSlot
+     * - Sem sobreposição na mesma doca e mesmo dia
+     */
+    fun validateTruckSchedule(
+        lineId: String,
+        day: Int,
+        startSlot: Int,
+        endSlot: Int,
+        ignoreTruckId: String? = null
+    ): String? {
+        val line = highwayLines.firstOrNull { it.id == lineId }
+            ?: return "Doca rodoviária não encontrada."
+        if (day !in 1..HighwayTimeUtils.DAYS_IN_MONTH) {
+            return "Dia inválido: selecione entre Dia 1 e Dia ${HighwayTimeUtils.DAYS_IN_MONTH}."
+        }
+        if (startSlot < 0 || endSlot > HighwayTimeUtils.SLOTS_PER_DAY || startSlot >= endSlot) {
+            return "Janela inválida (RN016): horário de início deve ser anterior ao término dentro de 24h (96 slots de 15 min)."
+        }
+        if (line.hasOverlap(startSlot, endSlot, day, ignoreTruckId)) {
+            return "Conflito (RN017): ${line.code} já possui caminhão agendado nesta faixa no Dia $day."
+        }
+        return null
+    }
+
+    fun addOrUpdateTruck(
+        targetLineId: String,
+        schedule: TruckSchedule,
+        originalLineId: String? = null
+    ): Boolean {
+        val ignoreId = if (originalLineId != null) schedule.id else null
+        val error = validateTruckSchedule(
+            lineId = targetLineId,
+            day = schedule.day,
+            startSlot = schedule.startSlot,
+            endSlot = schedule.endSlot,
+            ignoreTruckId = ignoreId
+        )
+        if (error != null) {
+            feedbackMessage = error
+            return false
+        }
+
+        if (originalLineId != null && originalLineId != targetLineId) {
+            val origIdx = highwayLines.indexOfFirst { it.id == originalLineId }
+            if (origIdx >= 0) {
+                val orig = highwayLines[origIdx]
+                highwayLines[origIdx] = orig.copy(trucks = orig.trucks.filterNot { it.id == schedule.id })
+            }
+        }
+
+        val targetIdx = highwayLines.indexOfFirst { it.id == targetLineId }
+        if (targetIdx < 0) return false
+        val target = highwayLines[targetIdx]
+        val updatedTrucks = target.trucks
+            .filterNot { it.id == schedule.id }
+            .plus(schedule)
+            .sortedWith(compareBy({ it.day }, { it.startSlot }))
+        highwayLines[targetIdx] = target.copy(trucks = updatedTrucks)
+
+        val isUpdate = originalLineId != null
+        feedbackMessage = if (isUpdate) {
+            "Agendamento ${schedule.plate} atualizado em ${target.code}."
+        } else {
+            "Caminhão ${schedule.plate} agendado em ${target.code} (${schedule.timeWindowLabel})."
+        }
+        syncRemoteMutation { BackendApiClient.saveHighwaySchedule(targetLineId, schedule, isUpdate) }
+        return true
+    }
+
+    fun deleteTruck(lineId: String, truckId: String) {
+        val idx = highwayLines.indexOfFirst { it.id == lineId }
+        if (idx < 0) return
+        val line = highwayLines[idx]
+        val removed = line.trucks.firstOrNull { it.id == truckId }
+        highwayLines[idx] = line.copy(trucks = line.trucks.filterNot { it.id == truckId })
+        if (removed != null) {
+            feedbackMessage = "Agendamento ${removed.plate} removido de ${line.code}."
+            syncRemoteMutation { BackendApiClient.deleteHighwaySchedule(truckId) }
+        }
+    }
+
+    // RF020: CRUD de Caminhões & Frotas
+    fun addOrUpdateRegisteredTruck(truck: RegisteredTruck, isEdit: Boolean): Boolean {
+        val normalizedPlate = truck.plate.trim().uppercase()
+        val conflict = registeredTrucks.any {
+            it.plate.equals(normalizedPlate, ignoreCase = true) && it.id != truck.id
+        }
+        if (conflict) {
+            feedbackMessage = "Já existe caminhão cadastrado com placa $normalizedPlate."
+            return false
+        }
+        val cleanTruck = truck.copy(plate = normalizedPlate)
+        val idx = registeredTrucks.indexOfFirst { it.id == cleanTruck.id }
+        if (isEdit && idx >= 0) {
+            registeredTrucks[idx] = cleanTruck
+            feedbackMessage = "Frota ${cleanTruck.plate} atualizada."
+        } else {
+            registeredTrucks.add(0, cleanTruck)
+            feedbackMessage = "Frota ${cleanTruck.plate} cadastrada."
+        }
+        syncRemoteMutation { BackendApiClient.saveHighwayTruck(cleanTruck, isEdit) }
+        return true
+    }
+
+    fun deleteRegisteredTruck(truckId: String) {
+        val removed = registeredTrucks.firstOrNull { it.id == truckId }
+        registeredTrucks.removeAll { it.id == truckId }
+        if (removed != null) {
+            feedbackMessage = "Caminhão ${removed.plate} removido da frota."
+            syncRemoteMutation { BackendApiClient.deleteHighwayTruck(truckId) }
+        }
+    }
+
+    // RF021: CRUD de Perfis de Carga Rodoviária
+    fun addOrUpdateHighwayCargo(cargo: HighwayCargoItem, isEdit: Boolean): Boolean {
+        val normalizedCode = cargo.code.trim().uppercase()
+        val conflict = highwayCargos.any {
+            it.code.equals(normalizedCode, ignoreCase = true) && it.id != cargo.id
+        }
+        if (conflict) {
+            feedbackMessage = "Já existe carga rodoviária com código $normalizedCode."
+            return false
+        }
+        val cleanCargo = cargo.copy(code = normalizedCode)
+        val idx = highwayCargos.indexOfFirst { it.id == cleanCargo.id }
+        if (isEdit && idx >= 0) {
+            highwayCargos[idx] = cleanCargo
+            feedbackMessage = "Carga ${cleanCargo.name} atualizada."
+        } else {
+            highwayCargos.add(0, cleanCargo)
+            feedbackMessage = "Carga ${cleanCargo.name} cadastrada."
+        }
+        syncRemoteMutation { BackendApiClient.saveHighwayCargo(cleanCargo, isEdit) }
+        return true
+    }
+
+    fun deleteHighwayCargo(cargoId: String) {
+        val removed = highwayCargos.firstOrNull { it.id == cargoId }
+        highwayCargos.removeAll { it.id == cargoId }
+        if (removed != null) {
+            feedbackMessage = "Carga ${removed.name} removida."
+            syncRemoteMutation { BackendApiClient.deleteHighwayCargo(cargoId) }
         }
     }
 }

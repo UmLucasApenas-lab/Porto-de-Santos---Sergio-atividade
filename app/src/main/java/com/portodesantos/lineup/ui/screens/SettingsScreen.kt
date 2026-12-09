@@ -23,6 +23,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -37,10 +38,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.portodesantos.lineup.data.remote.BackendConfig
 import com.portodesantos.lineup.ui.viewmodel.ApiConnectionStatus
 
 /**
- * Tela de Configurações com Endereço REST dinâmico e Teste de Conexão (RF002).
+ * Tela de Configurações com Endereço REST dinâmico, 3 presets rápidos (Wi-Fi, Emulador, Local)
+ * e Teste de Conexão com sincronização automática (RF002 / RNF010).
  */
 @Composable
 fun SettingsScreen(
@@ -52,16 +55,20 @@ fun SettingsScreen(
     totalBerths: Int,
     totalCargos: Int,
     totalVessels: Int,
+    totalLocomotives: Int,
+    totalHighwayDocks: Int,
+    totalHighwayAppointments: Int,
     activeTideMonth: String,
     onApiBaseUrlChange: (String) -> Unit,
+    onApplyPreset: (String) -> Unit,
     onToggleRemoteApi: (Boolean) -> Unit,
     onTestConnection: () -> Unit,
     onResetDefaultUrl: () -> Unit
 ) {
     val statusColor = when (apiStatus) {
-        ApiConnectionStatus.MOCK_LOCAL -> Color(0xFF2E7D32)
-        ApiConnectionStatus.TESTING -> Color(0xFFE65100)
         ApiConnectionStatus.CONNECTED -> Color(0xFF00796B)
+        ApiConnectionStatus.TESTING -> Color(0xFFE65100)
+        ApiConnectionStatus.MOCK_LOCAL -> Color(0xFFEF6C00)
         ApiConnectionStatus.ERROR -> Color(0xFFC62828)
     }
 
@@ -125,12 +132,12 @@ fun SettingsScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Usar API REST Remota",
+                            text = "Usar API REST Remota (LineupBackend)",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = if (useRemoteApi) "Tentando sincronização com endpoint REST" else "Operando offline com dados mockados",
+                            text = if (useRemoteApi) "Sincronizando via OkHttp + Gson (porta 8080)" else "Operando offline com fallback local (RN025)",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -141,11 +148,41 @@ fun SettingsScreen(
                     )
                 }
 
+                // 3 Presets rápidos oficiais do DERS (RF002)
+                Text(
+                    text = "Presets Rápidos de Endereço:",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = apiBaseUrl == BackendConfig.PRESET_WIFI,
+                        onClick = { onApplyPreset(BackendConfig.PRESET_WIFI) },
+                        label = { Text("Wi-Fi") },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilterChip(
+                        selected = apiBaseUrl == BackendConfig.PRESET_EMULATOR,
+                        onClick = { onApplyPreset(BackendConfig.PRESET_EMULATOR) },
+                        label = { Text("Emulador") },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilterChip(
+                        selected = apiBaseUrl == BackendConfig.PRESET_LOCAL,
+                        onClick = { onApplyPreset(BackendConfig.PRESET_LOCAL) },
+                        label = { Text("Local") },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
                 OutlinedTextField(
                     value = apiBaseUrl,
                     onValueChange = onApiBaseUrlChange,
                     label = { Text("Endereço Base da API REST") },
-                    placeholder = { Text("http://10.0.2.2:8080/api/v1") },
+                    placeholder = { Text(BackendConfig.DEFAULT_BASE_URL) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -174,7 +211,7 @@ fun SettingsScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Testar Conexão")
+                            Text("Salvar e Testar Conexão")
                         }
                     }
 
@@ -184,8 +221,6 @@ fun SettingsScreen(
                             contentDescription = "Restaurar padrão",
                             modifier = Modifier.size(18.dp)
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Padrão")
                     }
                 }
 
@@ -223,12 +258,12 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text = "Gêmeo Digital do Porto de Santos (APS)",
+                    text = "Gêmeo Digital do Porto de Santos (APS • FIPS)",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Módulo Marítimo / Lineup de Navios — Arquitetura MVVM + Compose M3",
+                    text = "Cliente Multimodal (Portos • Ferrovia • Rodovia) — MVVM + Compose M3 + OkHttp/Gson",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -244,14 +279,14 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text = "Resumo da Base em Memória",
+                    text = "Resumo da Base Multimodal em Memória",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
-                Text("• Berços cadastrados: $totalBerths", style = MaterialTheme.typography.bodyMedium)
-                Text("• Tipos de carga: $totalCargos", style = MaterialTheme.typography.bodyMedium)
-                Text("• Navios no catálogo: $totalVessels", style = MaterialTheme.typography.bodyMedium)
+                Text("• Portos: $totalBerths berços | $totalCargos cargas | $totalVessels navios", style = MaterialTheme.typography.bodyMedium)
                 Text("• Tábua de marés ativa: $activeTideMonth", style = MaterialTheme.typography.bodyMedium)
+                Text("• Ferrovia: $totalLocomotives locomotivas cadastradas", style = MaterialTheme.typography.bodyMedium)
+                Text("• Rodovia: $totalHighwayDocks docas físicas | $totalHighwayAppointments agendamentos", style = MaterialTheme.typography.bodyMedium)
             }
         }
     }

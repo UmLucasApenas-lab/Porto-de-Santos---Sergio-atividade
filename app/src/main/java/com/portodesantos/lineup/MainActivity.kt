@@ -4,9 +4,13 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -27,10 +31,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.portodesantos.lineup.data.model.ShipSchedule
+import com.portodesantos.lineup.data.model.TruckSchedule
+import com.portodesantos.lineup.data.remote.BackendConfig
 import com.portodesantos.lineup.ui.navigation.AppDrawer
 import com.portodesantos.lineup.ui.navigation.Screen
+import com.portodesantos.lineup.ui.screens.HighwayAppointmentsScreen
+import com.portodesantos.lineup.ui.screens.HighwayCargosScreen
+import com.portodesantos.lineup.ui.screens.HighwayDocksScreen
+import com.portodesantos.lineup.ui.screens.HighwayGanttScreen
+import com.portodesantos.lineup.ui.screens.HighwaySectorsScreen
+import com.portodesantos.lineup.ui.screens.HighwayTrucksScreen
 import com.portodesantos.lineup.ui.screens.LineupScreen
 import com.portodesantos.lineup.ui.screens.PortArrivalsScreen
 import com.portodesantos.lineup.ui.screens.PortBerthsScreen
@@ -45,16 +58,19 @@ import com.portodesantos.lineup.ui.screens.RailLocomotivesScreen
 import com.portodesantos.lineup.ui.screens.RailPeraScreen
 import com.portodesantos.lineup.ui.screens.SettingsScreen
 import com.portodesantos.lineup.ui.screens.ShipMooringDialog
+import com.portodesantos.lineup.ui.screens.TruckAppointmentDialog
+import com.portodesantos.lineup.ui.screens.WagonsManagementModal
 import com.portodesantos.lineup.ui.theme.PortoDeSantosTheme
 import com.portodesantos.lineup.ui.viewmodel.MainViewModel
 import kotlinx.coroutines.launch
 
 /**
- * Activity principal do aplicativo "Gêmeo Digital do Porto de Santos (APS)".
+ * Activity principal do aplicativo "Gêmeo Digital do Porto de Santos (APS • FIPS)".
  */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        BackendConfig.init(applicationContext)
         setContent {
             PortoDeSantosTheme {
                 PortoDeSantosApp()
@@ -63,9 +79,16 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private data class DialogState(
+private data class ShipDialogState(
     val berthId: String?,
     val editingSchedule: ShipSchedule?
+)
+
+private data class TruckDialogState(
+    val lineId: String?,
+    val initialDay: Int,
+    val initialStartSlot: Int?,
+    val editingSchedule: TruckSchedule?
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -78,7 +101,13 @@ fun PortoDeSantosApp(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var currentScreen by remember { mutableStateOf<Screen>(Screen.Lineup) }
-    var dialogState by remember { mutableStateOf<DialogState?>(null) }
+    var shipDialogState by remember { mutableStateOf<ShipDialogState?>(null) }
+    var truckDialogState by remember { mutableStateOf<TruckDialogState?>(null) }
+    var showGlobalWagonsModal by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        viewModel.syncConfigFromStorage()
+    }
 
     val feedback = viewModel.feedbackMessage
     LaunchedEffect(feedback) {
@@ -97,18 +126,53 @@ fun PortoDeSantosApp(
         onNavigate = { destination ->
             currentScreen = destination
             scope.launch { drawerState.close() }
+        },
+        onOpenWagonsModal = {
+            scope.launch { drawerState.close() }
+            showGlobalWagonsModal = true
         }
     ) {
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text(currentScreen.title) },
+                    title = {
+                        Column {
+                            Text(
+                                text = currentScreen.title,
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = "Porto de Santos • ${currentScreen.groupName}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+                            )
+                        }
+                    },
                     navigationIcon = {
                         IconButton(onClick = { scope.launch { drawerState.open() } }) {
                             Icon(
                                 imageVector = Icons.Filled.Menu,
                                 contentDescription = "Abrir menu"
                             )
+                        }
+                    },
+                    actions = {
+                        if (viewModel.isLoading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier
+                                    .padding(end = 12.dp)
+                                    .size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        } else {
+                            IconButton(onClick = { viewModel.loadAllData() }) {
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = "Sincronizar com backend",
+                                    tint = MaterialTheme.colorScheme.onPrimary
+                                )
+                            }
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -122,6 +186,9 @@ fun PortoDeSantosApp(
         ) { innerPadding ->
             Box(modifier = Modifier.padding(innerPadding)) {
                 when (currentScreen) {
+                    // =========================================================
+                    // MÓDULO PORTOS (RF001–RF009)
+                    // =========================================================
                     Screen.Lineup -> LineupScreen(
                         pagedBerths = viewModel.pagedBerths,
                         filteredBerthsCount = viewModel.filteredBerthsCount,
@@ -141,14 +208,14 @@ fun PortoDeSantosApp(
                         onNextPage = viewModel::nextPage,
                         onGoToPage = viewModel::goToPage,
                         onAddShipClick = {
-                            dialogState = DialogState(
+                            shipDialogState = ShipDialogState(
                                 berthId = viewModel.pagedBerths.firstOrNull()?.id
                                     ?: viewModel.berths.firstOrNull()?.id,
                                 editingSchedule = null
                             )
                         },
                         onShipTap = { berthId, schedule ->
-                            dialogState = DialogState(
+                            shipDialogState = ShipDialogState(
                                 berthId = berthId,
                                 editingSchedule = schedule
                             )
@@ -184,21 +251,27 @@ fun PortoDeSantosApp(
                     Screen.Arrivals -> PortArrivalsScreen(
                         arrivals = viewModel.allArrivals,
                         onAddShipClick = {
-                            dialogState = DialogState(
+                            shipDialogState = ShipDialogState(
                                 berthId = viewModel.berths.firstOrNull()?.id,
                                 editingSchedule = null
                             )
                         },
                         onArrivalClick = { berthId, schedule ->
-                            dialogState = DialogState(
+                            shipDialogState = ShipDialogState(
                                 berthId = berthId,
                                 editingSchedule = schedule
                             )
                         }
                     )
 
+                    // =========================================================
+                    // MÓDULO FERROVIA (RF010–RF016)
+                    // =========================================================
                     Screen.RailPera -> RailPeraScreen(
                         peraSlots = viewModel.peraSlots,
+                        selectedHour = viewModel.selectedPeraHour,
+                        onSelectHour = viewModel::setPeraHour,
+                        onStepHour = viewModel::stepPeraHour,
                         onAdvanceStatus = viewModel::advancePeraSlotStatus,
                         onAddPeraSlot = viewModel::addPeraSlot
                     )
@@ -236,6 +309,83 @@ fun PortoDeSantosApp(
                         onDeleteRailArrival = viewModel::deleteRailArrival
                     )
 
+                    // =========================================================
+                    // MÓDULO RODOVIA (RF017–RF022)
+                    // =========================================================
+                    Screen.HighwayGantt -> HighwayGanttScreen(
+                        pagedLines = viewModel.pagedHighwayLines,
+                        totalDocksCount = viewModel.highwayLines.size,
+                        totalAppointmentsCount = viewModel.totalHighwayAppointments,
+                        dayAppointmentsCount = viewModel.dayHighwayAppointmentsCount,
+                        selectedDay = viewModel.selectedHighwayDay,
+                        currentPage = viewModel.highwayPage,
+                        totalPages = viewModel.highwayTotalPages,
+                        searchQuery = viewModel.highwaySearchQuery,
+                        onSearchQueryChange = viewModel::updateHighwaySearchQuery,
+                        onSelectDay = viewModel::selectHighwayDay,
+                        onPreviousPage = viewModel::previousHighwayPage,
+                        onNextPage = viewModel::nextHighwayPage,
+                        onAddClick = { lineId, startSlot ->
+                            truckDialogState = TruckDialogState(
+                                lineId = lineId ?: viewModel.highwayLines.firstOrNull()?.id,
+                                initialDay = viewModel.selectedHighwayDay,
+                                initialStartSlot = startSlot,
+                                editingSchedule = null
+                            )
+                        },
+                        onTruckTap = { lineId, schedule ->
+                            truckDialogState = TruckDialogState(
+                                lineId = lineId,
+                                initialDay = schedule.day,
+                                initialStartSlot = schedule.startSlot,
+                                editingSchedule = schedule
+                            )
+                        }
+                    )
+
+                    Screen.HighwayDocks -> HighwayDocksScreen(
+                        lines = viewModel.highwayLines
+                    )
+
+                    Screen.HighwaySectors -> HighwaySectorsScreen(
+                        sectors = viewModel.highwaySectors
+                    )
+
+                    Screen.HighwayTrucks -> HighwayTrucksScreen(
+                        trucks = viewModel.registeredTrucks,
+                        onSaveTruck = viewModel::addOrUpdateRegisteredTruck,
+                        onDeleteTruck = viewModel::deleteRegisteredTruck
+                    )
+
+                    Screen.HighwayCargos -> HighwayCargosScreen(
+                        cargos = viewModel.highwayCargos,
+                        onSaveCargo = viewModel::addOrUpdateHighwayCargo,
+                        onDeleteCargo = viewModel::deleteHighwayCargo
+                    )
+
+                    Screen.HighwayAppointments -> HighwayAppointmentsScreen(
+                        appointments = viewModel.allHighwayAppointments,
+                        onAddClick = {
+                            truckDialogState = TruckDialogState(
+                                lineId = viewModel.highwayLines.firstOrNull()?.id,
+                                initialDay = viewModel.selectedHighwayDay,
+                                initialStartSlot = 32,
+                                editingSchedule = null
+                            )
+                        },
+                        onAppointmentClick = { lineId, schedule ->
+                            truckDialogState = TruckDialogState(
+                                lineId = lineId,
+                                initialDay = schedule.day,
+                                initialStartSlot = schedule.startSlot,
+                                editingSchedule = schedule
+                            )
+                        }
+                    )
+
+                    // =========================================================
+                    // SISTEMA / CONFIGURAÇÕES (RF002)
+                    // =========================================================
                     Screen.Settings -> SettingsScreen(
                         apiBaseUrl = viewModel.apiBaseUrl,
                         useRemoteApi = viewModel.useRemoteApi,
@@ -245,8 +395,12 @@ fun PortoDeSantosApp(
                         totalBerths = viewModel.berths.size,
                         totalCargos = viewModel.cargoCatalog.size,
                         totalVessels = viewModel.vesselCatalog.size,
+                        totalLocomotives = viewModel.locomotives.size,
+                        totalHighwayDocks = viewModel.highwayLines.size,
+                        totalHighwayAppointments = viewModel.totalHighwayAppointments,
                         activeTideMonth = viewModel.activeTide.monthKey,
                         onApiBaseUrlChange = viewModel::updateApiBaseUrl,
+                        onApplyPreset = viewModel::applyApiPreset,
                         onToggleRemoteApi = viewModel::toggleRemoteApi,
                         onTestConnection = viewModel::testApiConnection,
                         onResetDefaultUrl = viewModel::resetDefaultApiUrl
@@ -256,7 +410,7 @@ fun PortoDeSantosApp(
         }
     }
 
-    dialogState?.let { activeDialog ->
+    shipDialogState?.let { activeDialog ->
         ShipMooringDialog(
             berths = viewModel.berths,
             vesselCatalog = viewModel.vesselCatalog,
@@ -264,17 +418,53 @@ fun PortoDeSantosApp(
             initialBerthId = activeDialog.berthId,
             editingSchedule = activeDialog.editingSchedule,
             onValidate = viewModel::validateSchedule,
-            onDismiss = { dialogState = null },
+            onDismiss = { shipDialogState = null },
             onSave = { targetBerthId, schedule, originalBerthId ->
                 val success = viewModel.addOrUpdateShip(targetBerthId, schedule, originalBerthId)
                 if (success) {
-                    dialogState = null
+                    shipDialogState = null
                 }
             },
             onDelete = { berthId, shipId ->
                 viewModel.deleteShip(berthId, shipId)
-                dialogState = null
+                shipDialogState = null
             }
+        )
+    }
+
+    truckDialogState?.let { activeTruckDialog ->
+        TruckAppointmentDialog(
+            lines = viewModel.highwayLines,
+            registeredTrucks = viewModel.registeredTrucks,
+            cargos = viewModel.highwayCargos,
+            initialLineId = activeTruckDialog.lineId,
+            initialDay = activeTruckDialog.initialDay,
+            initialStartSlot = activeTruckDialog.initialStartSlot,
+            editingSchedule = activeTruckDialog.editingSchedule,
+            onValidate = viewModel::validateTruckSchedule,
+            onDismiss = { truckDialogState = null },
+            onSave = { targetLineId, schedule, originalLineId ->
+                val success = viewModel.addOrUpdateTruck(targetLineId, schedule, originalLineId)
+                if (success) {
+                    truckDialogState = null
+                }
+            },
+            onDelete = { lineId, truckId ->
+                viewModel.deleteTruck(lineId, truckId)
+                truckDialogState = null
+            }
+        )
+    }
+
+    if (showGlobalWagonsModal) {
+        WagonsManagementModal(
+            wagons = viewModel.wagons,
+            filterLocomotiveId = null,
+            filterLocomotivePrefix = null,
+            locomotives = viewModel.locomotives,
+            onSaveWagon = viewModel::addOrUpdateWagon,
+            onDeleteWagon = viewModel::deleteWagon,
+            onDismiss = { showGlobalWagonsModal = false }
         )
     }
 }

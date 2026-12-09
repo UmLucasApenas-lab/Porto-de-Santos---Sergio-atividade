@@ -32,9 +32,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import kotlin.math.roundToInt
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,6 +68,9 @@ import kotlin.math.sin
 @Composable
 fun RailPeraScreen(
     peraSlots: List<RailPeraSlot>,
+    selectedHour: Int = 10,
+    onSelectHour: (Int) -> Unit = {},
+    onStepHour: (Int) -> Unit = {},
     onAdvanceStatus: (slotId: String) -> Unit,
     onAddPeraSlot: (RailPeraSlot) -> Unit
 ) {
@@ -119,7 +124,38 @@ fun RailPeraScreen(
                     }
 
                     Spacer(modifier = Modifier.height(10.dp))
-                    PeraTopologyCanvas(slots = peraSlots)
+                    PeraTopologyCanvas(slots = peraSlots, selectedHour = selectedHour)
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    // Controles de simulação horária (RN011: -1h, +1h, Slider 00h..23h)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Simulação Horária: %02d:00".format(selectedHour),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(
+                                onClick = { onStepHour(-1) },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                            ) { Text("-1h", style = MaterialTheme.typography.labelSmall) }
+                            OutlinedButton(
+                                onClick = { onStepHour(1) },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                            ) { Text("+1h", style = MaterialTheme.typography.labelSmall) }
+                        }
+                    }
+                    Slider(
+                        value = selectedHour.toFloat(),
+                        onValueChange = { onSelectHour(it.roundToInt()) },
+                        valueRange = 0f..23f,
+                        steps = 22
+                    )
                 }
             }
         }
@@ -236,34 +272,49 @@ fun RailPeraScreen(
 }
 
 @Composable
-private fun PeraTopologyCanvas(slots: List<RailPeraSlot>) {
+private fun PeraTopologyCanvas(
+    slots: List<RailPeraSlot>,
+    selectedHour: Int
+) {
     val textMeasurer = rememberTextMeasurer()
 
     Canvas(
         modifier = Modifier
             .fillMaxWidth()
-            .height(170.dp)
+            .height(180.dp)
             .background(Color(0xFFF1F5F9), RoundedCornerShape(10.dp))
     ) {
         val w = size.width
         val h = size.height
-        val centerY = h * 0.5f
-        val loopCenterX = w * 0.62f
-        val radiusX = w * 0.28f
+        val centerY = h * 0.52f
+        val loopCenterX = w * 0.64f
+        val radiusX = w * 0.27f
         val radiusY = h * 0.34f
 
-        // Via de acesso / saída (esquerda -> pera)
+        // Eixos da Serra (MRS Cremalheira / Rumo Mairinque)
         drawLine(
-            color = Color(0xFF475569),
-            start = Offset(16.dp.toPx(), centerY - 12.dp.toPx()),
+            color = Color(0xFF1565C0),
+            start = Offset(12.dp.toPx(), centerY - 20.dp.toPx()),
             end = Offset(loopCenterX - radiusX + 6.dp.toPx(), centerY - 6.dp.toPx()),
             strokeWidth = 4.dp.toPx()
         )
         drawLine(
-            color = Color(0xFF475569),
-            start = Offset(16.dp.toPx(), centerY + 12.dp.toPx()),
+            color = Color(0xFFEF6C00),
+            start = Offset(12.dp.toPx(), centerY + 20.dp.toPx()),
             end = Offset(loopCenterX - radiusX + 6.dp.toPx(), centerY + 6.dp.toPx()),
             strokeWidth = 4.dp.toPx()
+        )
+        drawText(
+            textMeasurer = textMeasurer,
+            text = "MRS Cremalheira",
+            topLeft = Offset(10.dp.toPx(), centerY - 36.dp.toPx()),
+            style = TextStyle(fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1565C0))
+        )
+        drawText(
+            textMeasurer = textMeasurer,
+            text = "Rumo Mairinque",
+            topLeft = Offset(10.dp.toPx(), centerY + 24.dp.toPx()),
+            style = TextStyle(fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color(0xFFEF6C00))
         )
 
         // Anel da Pera Ferroviária
@@ -283,16 +334,46 @@ private fun PeraTopologyCanvas(slots: List<RailPeraSlot>) {
             style = Stroke(width = 5.dp.toPx())
         )
 
+        // Setas direcionais anti-horárias (RN009)
+        listOf(0.15f, 0.45f, 0.75f).forEach { frac ->
+            val a = -frac * 2f * PI.toFloat()
+            val ax = loopCenterX + radiusX * cos(a)
+            val ay = centerY + radiusY * sin(a)
+            val tangentX = sin(a)
+            val tangentY = -cos(a)
+            val arrowLen = 7.dp.toPx()
+            drawLine(
+                color = Color(0xFF0284C7),
+                start = Offset(ax, ay),
+                end = Offset(ax - tangentX * arrowLen + tangentY * 4f, ay - tangentY * arrowLen - tangentX * 4f),
+                strokeWidth = 2.dp.toPx()
+            )
+            drawLine(
+                color = Color(0xFF0284C7),
+                start = Offset(ax, ay),
+                end = Offset(ax - tangentX * arrowLen - tangentY * 4f, ay - tangentY * arrowLen + tangentX * 4f),
+                strokeWidth = 2.dp.toPx()
+            )
+        }
+
         drawText(
             textMeasurer = textMeasurer,
-            text = "ANEL FIPS",
-            topLeft = Offset(loopCenterX - 28.dp.toPx(), centerY - 8.dp.toPx()),
-            style = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF64748B))
+            text = "ANEL FIPS (↺)",
+            topLeft = Offset(loopCenterX - 34.dp.toPx(), centerY - 12.dp.toPx()),
+            style = TextStyle(fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF475569))
+        )
+        drawText(
+            textMeasurer = textMeasurer,
+            text = "%02d:00".format(selectedHour),
+            topLeft = Offset(loopCenterX - 16.dp.toPx(), centerY + 2.dp.toPx()),
+            style = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0F172A))
         )
 
-        // Composições posicionadas sobre a Pera
+        // Composições posicionadas sobre a Pera (deslocamento anti-horário conforme hora simulada)
+        val hourPhase = (selectedHour / 24f)
         slots.forEach { slot ->
-            val angle = slot.loopProgress * 2f * PI.toFloat()
+            val effectiveProgress = (slot.loopProgress + hourPhase) % 1f
+            val angle = -effectiveProgress * 2f * PI.toFloat()
             val tx = loopCenterX + radiusX * cos(angle)
             val ty = centerY + radiusY * sin(angle)
             drawCircle(
